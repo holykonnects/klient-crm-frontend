@@ -18,6 +18,7 @@ const ownerFields = {
   orders: ["Order Owner", "Account Owner", "Lead Owner", "Owner"],
 };
 const unique = (items) => [...new Set(items.filter(Boolean))];
+const sourceRow = Symbol("ownership source sheet row");
 const ledgerTitle = "CRM Ownership Transfers";
 const ledgerId = () => SHEETS.accounts.spreadsheetId;
 
@@ -142,6 +143,7 @@ function ownershipGraph(data, events) {
     const reference = clean(latest[kind === "deals" ? "Deal ID" : kind === "orders" ? "Order ID" : "Lead ID"]) ||
       clean(latest["Account ID"] || latest.Timestamp);
     records.push({ type: kind, ids, keys, label: label(kind, latest), reference,
+      sourceRows: rows.map((row) => row[sourceRow]).filter(Number.isInteger).sort((a, b) => a - b),
       owner: old?.to.username || owner, details: transferDetails(kind, snapshots),
       contacts: rows.map(contactKey).filter(Boolean) });
   };
@@ -231,6 +233,17 @@ export function portfolioOwners(data, events) {
   return [...byName.values()].sort((a, b) => a.localeCompare(b));
 }
 
+function blockerDetails(record, graph, fallback) {
+  const linked = record.ids.length && record.ids.every((id) => graph.knownIds.has(id));
+  const missingKey = { leads: "Lead ID", accounts: "Lead ID or Account ID", deals: "Deal ID or usable legacy reference", orders: "Order ID" };
+  const reason = !record.keys.length ? `Missing ${missingKey[record.type]}.`
+    : record.conflictingAccountIds ? "This account has conflicting Account IDs."
+    : record.ids.length > 1 ? "Links to more than one Lead or Account."
+    : !linked ? "No matching Lead or Account. Check the customer IDs."
+    : fallback;
+  return { type: record.type, label: record.label, reference: record.reference, sourceRows: record.sourceRows, reason };
+}
+
 export function ownerPortfolio(data, events, sourceOwners) {
   const owners = new Set(sourceOwners.map(normalize).filter(Boolean));
   if (!owners.size) throw ownershipError("Choose the current owner.", 400);
@@ -240,7 +253,7 @@ export function ownerPortfolio(data, events, sourceOwners) {
   const customers = new Map();
   for (const record of affected) {
     if (record.ids.length !== 1 || !record.keys.length) {
-      blockers.push({ type: record.type, label: record.label, reference: record.reference, reason: "Missing or ambiguous customer link." });
+      blockers.push(blockerDetails(record, graph, "Missing or ambiguous customer link."));
     } else if (!customers.has(record.ids[0])) {
       customers.set(record.ids[0], record);
     }
@@ -252,8 +265,8 @@ export function ownerPortfolio(data, events, sourceOwners) {
     } catch (error) {
       if (error.status !== 409) throw error;
       for (const conflict of error.records || [record]) {
-        if (!blockers.some((blocker) => blocker.type === conflict.type && blocker.reference === conflict.reference && blocker.label === conflict.label)) {
-          blockers.push({ type: conflict.type, label: conflict.label, reference: conflict.reference, reason: error.message });
+        if (!blockers.some((blocker) => blocker.type === conflict.type && blocker.reference === conflict.reference && blocker.label === conflict.label && blocker.sourceRows.join() === conflict.sourceRows.join())) {
+          blockers.push(blockerDetails(conflict, graph, error.message));
         }
       }
     }
@@ -272,6 +285,7 @@ export async function loadOwnershipData({ includeHandoffContacts = false } = {})
     const sheet = await resolveSheetTitle(spreadsheetId, sheetNames);
     const values = await getValues(spreadsheetId, sheet);
     const rows = rowsToObjects(values);
+    rows.forEach((row, index) => { row[sourceRow] = index + 2; });
     if (includeHandoffContacts && values.length) {
       await Promise.all([["Mobile Number", "_handoffMobile"], ["Order Onsite Contact Number", "_handoffOnsiteMobile"]]
         .filter(([field]) => rows.some((row) => /^\d+(?:\.\d+)?e\+?\d+$/i.test(clean(row[field]))))

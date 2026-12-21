@@ -127,8 +127,9 @@ export async function handleLeadPost({ leadsConfig, accountsConfig, payload }) {
   let data = await withUpdateAudit({ ...(payload || {}) });
   const timestamp = data.Timestamp || formatTimestamp();
   data.Timestamp = timestamp;
-  const existingLeadId = data["Lead ID"] || findExistingLeadId(values, headers, data["Mobile Number"]);
+  const existingLeadId = String(data["Lead ID"] ?? "").trim() || findExistingLeadId(values, headers, data["Mobile Number"]);
   if (existingLeadId && (/^[\d.]+e[+-]?\d+$/i.test(String(existingLeadId).trim()) ||
+    (typeof data["Lead ID"] === "number" && !Number.isSafeInteger(data["Lead ID"])) ||
     (typeof existingLeadId === "number" && !Number.isSafeInteger(existingLeadId)))) {
     throw new Error("This Lead ID has been converted to a rounded number. Refresh the lead after its ID is restored as text before updating it.");
   }
@@ -189,9 +190,9 @@ export async function handleDealPost({ dealsConfig, ordersConfig, payload }) {
   const dealId = matched?.dealId || newDealId();
 
   if (action === "createOrder") {
-    const orderId = data["Order ID"];
+    const orderId = String(data["Order ID"] ?? "").trim();
     if (!orderId) throw new Error("Missing Order ID in createOrder payload.");
-    const linkedOrderId = previousDeal["Order ID"];
+    const linkedOrderId = String(previousDeal["Order ID"] ?? "").trim();
     if (linkedOrderId && linkedOrderId !== orderId) {
       throw dealConflict("An order already exists for this deal. Open it from the Orders table.");
     }
@@ -200,20 +201,24 @@ export async function handleDealPost({ dealsConfig, ordersConfig, payload }) {
     const orderValues = await getValues(ordersConfig.spreadsheetId, orderSheetName);
     const existingOrderHeaders = orderValues[0] || [];
     if (!existingOrderHeaders.length) throw new Error(`No headers found in ${orderSheetName}`);
-    const existingOrder = findPreviousRecord(orderValues, existingOrderHeaders, data, [["Order ID"]]);
+    const existingOrder = findPreviousRecord(orderValues, existingOrderHeaders, { "Order ID": orderId }, [["Order ID"]]);
     if (existingOrder && linkedOrderId !== orderId && existingOrder["Deal ID"] !== dealId) {
       throw dealConflict("That Order ID is already in use. Reopen Add Order to get a new ID.");
     }
 
+    const customerId = [previousDeal["Account ID"], previousDeal["Lead ID"], data["Account ID"], data["Lead ID"]]
+      .map(value => String(value ?? "").trim()).find(Boolean);
+    if (!existingOrder && !customerId) throw dealConflict("Link the deal to a saved account before creating the order.");
     const headers = await ensureSheetHeaders(dealsConfig, sheetName, existingHeaders, [...UPDATE_AUDIT_HEADERS, "Deal ID", "Account ID"]);
     await updateColumnCells(spreadsheetId, sheetName, headers.indexOf("Deal ID") + 1, matched.rowsToBackfill, dealId);
     if (linkedOrderId === orderId && existingOrder) return { ok: true, orderId, dealId };
 
     const orderData = setRecordOwner("orders", {
       ...data,
+      "Order ID": orderId,
       "Deal ID": dealId,
       "Order Distribution ID": previousDeal["Order Distribution ID"] || data["Order Distribution ID"] || "",
-      "Account ID": previousDeal["Account ID"] || previousDeal["Lead ID"] || data["Account ID"] || "",
+      "Account ID": customerId || "",
       "Deal Name": previousDeal["Deal Name"],
       "Lead ID": previousDeal["Lead ID"] || data["Lead ID"] || "",
     }, recordOwner("deals", previousDeal));
@@ -237,8 +242,10 @@ export async function handleDealPost({ dealsConfig, ordersConfig, payload }) {
     ...previousDeal,
     ...data,
     "Deal ID": dealId,
-    "Account ID": previousDeal?.["Account ID"] || data["Account ID"] || data["Lead ID"] || previousDeal?.["Lead ID"] || "",
+    "Account ID": [previousDeal?.["Account ID"], previousDeal?.["Lead ID"], data["Account ID"], data["Lead ID"]]
+      .map(value => String(value ?? "").trim()).find(Boolean) || "",
   };
+  if (isNewDeal && !deal["Account ID"]) throw dealConflict("Choose a saved account before creating the deal.");
   if (previousDeal) deal = setRecordOwner("deals", deal, recordOwner("deals", previousDeal));
   if (!previousDeal) deal = await inheritOwnership("deals", deal);
   const unlinkedOrder = previousDeal?.["Order ID"] && !(
@@ -263,17 +270,22 @@ export async function handleOrderPost({ ordersConfig, payload }) {
   const data = await withUpdateAudit(payload?.data || payload || {});
 
   if (action && action !== "updateOrder") throw new Error(`Unknown orders action: ${action}`);
-  const orderId = data["Order ID"];
+  const orderId = String(data["Order ID"] ?? "").trim();
   if (!orderId) throw new Error("Missing Order ID in updateOrder payload.");
 
-  let uploaded = await withUploadedFiles(data, `ORD-UPDATE ${orderId}${data["Deal Name"] ? ` - ${data["Deal Name"]}` : ""}`);
   const sheetName = await resolveSheetTitle(ordersConfig.spreadsheetId, ordersConfig.sheetNames);
   const values = await getValues(ordersConfig.spreadsheetId, sheetName);
   const existingHeaders = values[0] || [];
   if (!existingHeaders.length) throw new Error(`No headers found in ${sheetName}`);
+  const previousOrder = findPreviousRecord(values, existingHeaders, { "Order ID": orderId }, [["Order ID"]]);
+  if (!previousOrder) throw dealConflict("This order was not found. Reopen it from the Orders table.");
+  const linked = { ...data, "Order ID": orderId };
+  for (const field of ["Account ID", "Deal ID"]) {
+    linked[field] = String(previousOrder[field] ?? "").trim() || String(data[field] ?? "").trim();
+  }
   const headers = await ensureUpdateAuditHeaders(ordersConfig, sheetName, existingHeaders);
-  const previousOrder = findPreviousRecord(values, headers, uploaded, [["Order ID"]]);
-  if (previousOrder) uploaded = setRecordOwner("orders", uploaded, recordOwner("orders", previousOrder));
+  let uploaded = await withUploadedFiles(linked, `ORD-UPDATE ${orderId}${data["Deal Name"] ? ` - ${data["Deal Name"]}` : ""}`);
+  uploaded = setRecordOwner("orders", uploaded, recordOwner("orders", previousOrder));
   uploaded = await inheritOwnership("orders", uploaded);
   applyAmountUpdate(uploaded, previousOrder, "Order Amount");
   const appendResult = await appendValues(ordersConfig.spreadsheetId, sheetName, buildRow(headers, uploaded || {}));
@@ -459,8 +471,9 @@ async function maybeTransferQualifiedLead({ accountsConfig, lead }) {
   const headers = await ensureUpdateAuditHeaders(accountsConfig, sheetName, existingHeaders);
 
   const leadId = String(lead["Lead ID"] || "").trim();
+  if (!leadId) throw dealConflict("Save the lead with a Lead ID before qualifying it into an account.");
   const leadIdIndex = headers.indexOf("Lead ID");
-  if (leadId && leadIdIndex >= 0) {
+  if (leadIdIndex >= 0) {
     const exists = values.slice(1).some((row) => String(row[leadIdIndex] || "").trim() === leadId);
     if (exists) return { ok: true, transferred: false, reason: "already_exists" };
   }
@@ -469,6 +482,7 @@ async function maybeTransferQualifiedLead({ accountsConfig, lead }) {
   LEAD_TRANSFER_FIELDS.forEach((field) => {
     accountData[field] = lead[field] || "";
   });
+  accountData["Lead ID"] = leadId;
   accountData.Timestamp = formatTimestamp();
   accountData["Account Owner"] = lead["Lead Owner"] || lead["Account Owner"] || "";
   accountData.updatedByName = lead.updatedByName || "";

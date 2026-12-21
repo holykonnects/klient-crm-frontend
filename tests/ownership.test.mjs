@@ -224,6 +224,8 @@ test("the API requires a signed preview, refuses stale previews and records one 
   const blocked = await call(admin, { body: preview });
   assert.equal(blocked.data.token, null);
   assert.equal(blocked.data.blockers.length, 1);
+  assert.deepEqual(blocked.data.blockers[0].sourceRows, [data.orders.length + 1]);
+  assert.match(blocked.data.blockers[0].reason, /No matching Lead or Account/);
   data.orders.pop();
   const first = await call(admin, { body: preview });
   assert.equal(first.status, 200);

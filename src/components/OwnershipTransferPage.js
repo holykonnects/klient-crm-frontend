@@ -31,7 +31,7 @@ function TransferPreview({ preview }) {
           <List dense>
             {preview.blockers.map((record, index) => (
               <ListItem key={index} disableGutters>
-                <ListItemText primary={`${typeLabels[record.type]} · ${record.label || record.reference || "Unnamed record"}`} secondary={record.reason} />
+                <ListItemText primary={`${typeLabels[record.type]} · ${record.label || record.reference || "Unnamed record"}`} secondary={[record.sourceRows?.length ? `Sheet ${record.sourceRows.length === 1 ? "row" : "rows"} ${record.sourceRows.join(", ")}` : "", record.reason].filter(Boolean).join(" · ")} />
               </ListItem>
             ))}
           </List>

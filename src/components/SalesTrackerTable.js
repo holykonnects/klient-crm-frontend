@@ -13,6 +13,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useAuth } from './AuthContext';
 import LoadingOverlay from './LoadingOverlay';
+import SalesEntityAutocomplete from './SalesEntityAutocomplete';
 import { CRM_TABLE_SX, parseCrmTimestamp } from '../utils/crmTableUtils';
 import { buildOrderSalePrefill, salesTrackerOrderLabel } from '../utils/salesTrackerPrefill';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -482,38 +483,16 @@ const SalesTrackerTable = () => {
                 </Grid>
 
                 <Grid item xs={12} sm={6}>
-                  <FormControl fullWidth size="small" disabled={!clean(formData[entityFieldColumn])}>
-                    <InputLabel sx={modalInputStyle}>{selectedEntityLabel}</InputLabel>
-                    <Select
-                      value={formData[entitySelectionColumn] || ''}
-                      label={selectedEntityLabel}
-                      onChange={(e) => handleFormChange(entitySelectionColumn, e.target.value)}
-                      sx={modalInputStyle}
-                      MenuProps={{ PaperProps: { sx: { fontFamily: 'Montserrat, sans-serif', fontSize: '0.7rem' } } }}
-                    >
-                      {formData[entitySelectionColumn] && !entitySelectionOptions[clean(formData[entityFieldColumn])]?.includes(formData[entitySelectionColumn]) && (
-                        <MenuItem value={formData[entitySelectionColumn]} sx={modalInputStyle}>{formData[entitySelectionColumn]}</MenuItem>
-                      )}
-                      {!entitySelectionOptions[clean(formData[entityFieldColumn])]?.length && (
-                        <MenuItem value="" disabled sx={modalInputStyle}>
-                          {clean(formData[entityFieldColumn])
-                            ? `No ${clean(formData[entityFieldColumn]).toLowerCase()} records found`
-                            : 'Choose Account, Deal, or Order first'}
-                        </MenuItem>
-                      )}
-                      {(entitySelectionOptions[clean(formData[entityFieldColumn])] || []).map(option => (
-                        <MenuItem key={option} value={option} sx={modalInputStyle}>{option}</MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
+                  <SalesEntityAutocomplete
+                    entityType={selectedEntityType}
+                    label={selectedEntityLabel}
+                    options={entitySelectionOptions[selectedEntityType] || []}
+                    value={formData[entitySelectionColumn] || ''}
+                    onChange={(value) => handleFormChange(entitySelectionColumn, value)}
+                  />
                 </Grid>
 
                 {modalColumns.map(field => {
-                  const selectedEntityType = clean(formData[entityFieldColumn]);
-                  const selectionOptions = entitySelectionOptions[selectedEntityType] || [];
-                  const isEntityTypeField = field === entityFieldColumn;
-                  const isEntitySelectionField = field === entitySelectionColumn;
-
                   return (
                   <Grid item xs={12} sm={6} key={field}>
                     {field === 'S No' || field === 'S.No' ? (
@@ -525,41 +504,6 @@ const SalesTrackerTable = () => {
                         InputProps={{ sx: modalInputStyle, readOnly: true }}
                         InputLabelProps={{ sx: modalInputStyle }}
                       />
-                    ) : isEntityTypeField ? (
-                      <FormControl fullWidth size="small">
-                        <InputLabel sx={modalInputStyle}>{field}</InputLabel>
-                        <Select
-                          value={formData[field] || ''}
-                          label={field}
-                          onChange={(e) => handleFormChange(field, e.target.value)}
-                          sx={modalInputStyle}
-                          MenuProps={{ PaperProps: { sx: { fontFamily: 'Montserrat, sans-serif', fontSize: '0.7rem' } } }}
-                        >
-                          {ENTITY_TYPES.map(option => (
-                            <MenuItem key={option} value={option} sx={modalInputStyle}>{option}</MenuItem>
-                          ))}
-                        </Select>
-                      </FormControl>
-                    ) : isEntitySelectionField ? (
-                      <FormControl fullWidth size="small" disabled={!selectedEntityType}>
-                        <InputLabel sx={modalInputStyle}>{field}</InputLabel>
-                        <Select
-                          value={formData[field] || ''}
-                          label={field}
-                          onChange={(e) => handleFormChange(field, e.target.value)}
-                          sx={modalInputStyle}
-                          MenuProps={{ PaperProps: { sx: { fontFamily: 'Montserrat, sans-serif', fontSize: '0.7rem' } } }}
-                        >
-                          {!selectionOptions.length && (
-                            <MenuItem value="" disabled sx={modalInputStyle}>
-                              {selectedEntityType ? `No ${selectedEntityType.toLowerCase()} records found` : 'Choose Account, Deal, or Order first'}
-                            </MenuItem>
-                          )}
-                          {selectionOptions.map(option => (
-                            <MenuItem key={option} value={option} sx={modalInputStyle}>{option}</MenuItem>
-                          ))}
-                        </Select>
-                      </FormControl>
                     ) : validationOptions[field] ? (
                       <FormControl fullWidth size="small">
                         <InputLabel sx={modalInputStyle}>{field}</InputLabel>

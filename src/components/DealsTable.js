@@ -1,4 +1,5 @@
 // src/components/DealsTable.js
+import { HandheldRecordClose, recordMenuProps } from "./HandheldRecordModal";
 import { ownershipColumns, useOwnershipHistory } from "./OwnershipActions";
 import React, { useDeferredValue, useEffect, useState, useMemo, useCallback } from "react";
 import {
@@ -120,6 +121,7 @@ const DealField = React.memo(function DealField({
         <InputLabel>{field}</InputLabel>
         <Select
           name={field}
+          MenuProps={recordMenuProps}
           value={value ?? ""}
           label={field}
           onChange={(e) => onCommit(field, e.target.value)}
@@ -787,12 +789,14 @@ function DealsTable() {
         </Box>
 
         {/* -------------------- Edit Deal Modal -------------------- */}
-        <Dialog open={!!selectedRow} onClose={() => setSelectedRow(null)} maxWidth="md" fullWidth>
+        <Dialog className="crm-record-modal" open={!!selectedRow} onClose={() => setSelectedRow(null)} maxWidth="md" fullWidth>
           <DialogTitle sx={{ fontFamily: "Montserrat, sans-serif", fontWeight: 600 }}>
             Edit Deal
+            <HandheldRecordClose onClose={() => setSelectedRow(null)} disabled={savingDeal} />
           </DialogTitle>
 
-          <DialogContent dividers>
+          <DialogContent dividers className="crm-record-modal-with-footer">
+            <div className="crm-record-modal-fields">
             {[
               {
                 title: "Deal Details",
@@ -871,7 +875,7 @@ function DealsTable() {
                 <AccordionDetails>
                   <Grid container spacing={2}>
                     {section.fields.map((field) => (
-                      <Grid item xs={6} key={field}>
+                      <Grid item xs={6} className="crm-record-modal-field" key={field}>
                         {field === "Deal Amount" ? (
                           <Box>
                             <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 0.75 }}>
@@ -917,8 +921,9 @@ function DealsTable() {
                 </AccordionDetails>
               </Accordion>
             ))}
+            </div>
 
-            <Box mt={2} display="flex" justifyContent="space-between" alignItems="center">
+            <Box className="crm-record-modal-footer" mt={2} display="flex" justifyContent="space-between" alignItems="center">
               <Typography sx={{ fontFamily: "Montserrat, sans-serif", fontWeight: 600 }}>
                 {saveMsg || ""}
               </Typography>
@@ -1088,9 +1093,10 @@ function DealsTable() {
         </Dialog>
 
         {/* -------------------- DEAL LOGS MODAL (FULL ROW) -------------------- */}
-        <Dialog open={logsOpen} onClose={() => setLogsOpen(false)} maxWidth="xl" fullWidth>
+        <Dialog className="crm-record-modal crm-record-modal-log" open={logsOpen} onClose={() => setLogsOpen(false)} maxWidth="xl" fullWidth>
           <DialogTitle sx={{ fontFamily: "Montserrat, sans-serif", fontWeight: 700 }}>
             Deal Change Logs (Full Row)
+            <HandheldRecordClose onClose={() => setLogsOpen(false)} />
           </DialogTitle>
           <DialogContent dividers>
             {dealLogs.length === 0 ? (

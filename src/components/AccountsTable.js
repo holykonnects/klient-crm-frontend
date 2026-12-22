@@ -1,4 +1,5 @@
 // src/components/AccountsTable.js
+import { HandheldRecordClose, useHandheldRecordModal, recordMenuProps } from "./HandheldRecordModal";
 import { ownershipColumns, useOwnershipHistory } from "./OwnershipActions";
 import React, { useDeferredValue, useEffect, useState, useMemo, useCallback } from "react";
 import {
@@ -133,6 +134,7 @@ const DealModal = React.memo(function DealModal({
   onSubmit,
   submittingDeal,
 }) {
+  const handheld = useHandheldRecordModal();
   const [form, setForm] = React.useState({});
 
   // init form whenever a new row opens the modal
@@ -225,6 +227,7 @@ const DealModal = React.memo(function DealModal({
 
   return (
     <Dialog
+      className="crm-record-modal"
       open={open}
       onClose={submittingDeal ? null : onClose}
       maxWidth="md"
@@ -232,11 +235,13 @@ const DealModal = React.memo(function DealModal({
     >
       <DialogTitle sx={{ fontFamily: "Montserrat, sans-serif", fontWeight: 600 }}>
         Create Deal
+        <HandheldRecordClose onClose={onClose} disabled={submittingDeal} />
       </DialogTitle>
 
-      <DialogContent dividers>
+      <DialogContent dividers className="crm-record-modal-with-footer">
+        <div className="crm-record-modal-fields">
         {sections.map((section) => (
-          <Accordion key={section.title} defaultExpanded>
+          <Accordion key={section.title} defaultExpanded={!handheld || section.title === "Deal Details"}>
             <AccordionSummary
               expandIcon={<ExpandMoreIcon />}
               sx={{
@@ -253,7 +258,7 @@ const DealModal = React.memo(function DealModal({
             <AccordionDetails>
               <Grid container spacing={2}>
                 {section.fields.map((field) => (
-                  <Grid item xs={6} key={field}>
+                  <Grid item xs={6} className="crm-record-modal-field" key={field}>
                     {field === "Account Owner" ? (
                       <TextField
                         fullWidth
@@ -268,6 +273,7 @@ const DealModal = React.memo(function DealModal({
                         <InputLabel>{field}</InputLabel>
                         <Select
                           label={field}
+                          MenuProps={recordMenuProps}
                           name={field}
                           value={form[field] || ""}
                           onChange={handleFieldChange}
@@ -295,8 +301,9 @@ const DealModal = React.memo(function DealModal({
             </AccordionDetails>
           </Accordion>
         ))}
+        </div>
 
-        <Box mt={2} display="flex" justifyContent="flex-end" gap={1}>
+        <Box className="crm-record-modal-footer" mt={2} display="flex" justifyContent="flex-end" gap={1}>
           <Button variant="outlined" onClick={onClose} disabled={submittingDeal}>
             Cancel
           </Button>

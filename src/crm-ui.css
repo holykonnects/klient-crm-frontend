@@ -494,3 +494,120 @@ select,
     flex: 1 1 140px;
   }
 }
+
+/* Handheld record forms only: Leads, Accounts > Create Deal, Deals. */
+@media (max-width: 900px) {
+  .crm-record-modal .MuiDialog-paper {
+    width: calc(100vw - 12px) !important;
+    max-width: calc(100vw - 12px) !important;
+    max-height: calc(100dvh - 12px) !important;
+    margin: 6px !important;
+    overflow: hidden;
+  }
+
+  .crm-record-modal .MuiDialogTitle-root {
+    position: relative;
+    flex-shrink: 0;
+    padding: 16px 52px 16px 16px !important;
+    min-height: 48px;
+    overflow-wrap: anywhere;
+  }
+
+  .crm-record-modal .crm-record-modal-close {
+    position: absolute;
+    right: 4px;
+    top: 4px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .crm-record-modal .crm-record-modal-form {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .crm-record-modal .crm-record-modal-with-footer {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0 !important;
+    overflow: hidden;
+  }
+
+  .crm-record-modal .crm-record-modal-fields {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 16px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .crm-record-modal .crm-record-modal-field {
+    flex-basis: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .crm-record-modal .MuiAccordionDetails-root {
+    padding: 16px 12px;
+  }
+
+  .crm-record-modal .MuiAccordionSummary-root {
+    min-height: 48px;
+  }
+
+  .crm-record-modal .MuiInputBase-root {
+    min-height: 46px;
+    min-width: 0;
+  }
+
+  .crm-record-modal .MuiTextField-root .MuiInputBase-input,
+  .crm-record-modal .MuiSelect-select {
+    font-size: 16px !important;
+    box-sizing: border-box;
+    min-height: 46px;
+  }
+
+  .crm-record-modal .MuiSelect-select {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .crm-record-modal .crm-record-modal-footer {
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    margin: 0;
+    gap: 8px;
+    padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+    background-color: #fff;
+    border-top: 1px solid #e6edf5;
+  }
+
+  .crm-record-modal .crm-record-modal-footer .MuiButton-root,
+  .crm-record-modal .MuiDialogActions-root .MuiButton-root {
+    flex: 1 1 120px;
+    min-height: 44px;
+  }
+
+  .crm-record-modal .crm-record-modal-footer > .MuiTypography-root {
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+
+  .crm-record-modal-menu .MuiMenuItem-root {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 44px;
+  }
+
+  .crm-record-modal-log .MuiDialogContent-root {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}

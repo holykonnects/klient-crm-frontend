@@ -5,7 +5,7 @@ import handler from "../api/_handlers/ownership.js";
 import { SHEETS } from "../api/_lib/crmConfig.js";
 import { fillLinkedContacts, transferDetails } from "../api/_lib/ownershipHandoff.js";
 import { createSessionToken } from "../api/_lib/sessionAuth.js";
-import { ownerPortfolio, ownershipChain, ownershipRecordKey, portfolioOwners, projectOwnership, transferFingerprint } from "../api/_lib/ownership.js";
+import { ownerPortfolio, ownershipChain, ownershipRecordKey, portfolioOwners, projectOwnership, selectedOwnershipTransfer, transferFingerprint } from "../api/_lib/ownership.js";
 
 const oldOwner = "Existing Owner";
 const newOwner = "New Owner";
@@ -108,6 +108,52 @@ test("handoff details fill in a unique linked contact and keep conflicting conta
   assert.equal(legacy.email, undefined);
 });
 
+test("single-record transfers do not bleed across the linked customer or future records", () => {
+  for (const type of ["leads", "accounts", "deals", "orders"]) {
+    const data = fixture();
+    const ix = type === "deals" ? 1 : 0;
+    const selected = selectedOwnershipTransfer(data, [], type, reference(data, type, ix), "record");
+    assert.equal(selected.changes.length, 1);
+    const event = { ...selected, id: "single", records: selected.changes, to: { username: newOwner } };
+    for (const kind of ["leads", "accounts", "deals", "orders"]) {
+      const projected = projectOwnership(kind, data[kind], [event]);
+      for (const [i, row] of projected.entries()) {
+        const key = kind === "leads" || kind === "accounts" ? "Lead Owner" : "Account Owner";
+        assert.equal(row[key], kind === type && i === ix ? newOwner : data[kind][i][key]);
+      }
+    }
+    const futureOrder = { "Order ID": "NEW", "Deal ID": "D-2", "Account ID": "A-1", "Account Owner": oldOwner };
+    assert.equal(projectOwnership("orders", [futureOrder], [event])[0]["Account Owner"], oldOwner);
+  }
+});
+
+test("a newer record event overrides a prior chain event, and a later chain transfer overrides the record", () => {
+  const data = fixture();
+  const key = reference(data, "deals", 1);
+  const first = selectedOwnershipTransfer(data, [], "deals", key, "chain");
+  const whole = { ...first, id: "whole", records: first.changes, to: { username: "First owner" } };
+  const second = selectedOwnershipTransfer(data, [whole], "deals", key, "record");
+  assert.equal(second.revision, "whole");
+  const single = { ...second, id: "single", records: second.changes, to: { username: newOwner } };
+  const newer = [whole, single];
+  assert.equal(projectOwnership("deals", data.deals, newer)[1]["Account Owner"], newOwner);
+  assert.equal(projectOwnership("accounts", data.accounts, newer)[0]["Lead Owner"], "First owner");
+  assert.equal(projectOwnership("orders", data.orders, newer)[1]["Account Owner"], "First owner");
+  const futureOrder = { "Order ID": "NEW", "Deal ID": "D-2", "Account Owner": oldOwner };
+  assert.equal(projectOwnership("orders", [futureOrder], newer)[0]["Account Owner"], "First owner");
+  const third = selectedOwnershipTransfer(data, newer, "deals", key, "chain");
+  assert.equal(third.revision, "single");
+  const all = { ...third, id: "all", records: third.changes, to: { username: "Final owner" } };
+  assert.equal(projectOwnership("deals", data.deals, [...newer, all])[1]["Account Owner"], "Final owner");
+});
+
+test("single scope rejects an ambiguous customer and legacy deal without a stable Deal ID", () => {
+  const data = fixture();
+  assert.throws(() => selectedOwnershipTransfer(data, [], "deals", reference(data, "deals"), "record"), /unique Deal ID/);
+  data.deals[1]["Lead ID"] = "L-2";
+  assert.throws(() => selectedOwnershipTransfer(data, [], "deals", reference(data, "deals", 1), "record"), /uniquely identified/);
+});
+
 test("the API requires a signed preview, refuses stale previews and records one transfer with history", async (t) => {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const env = {
@@ -159,7 +205,7 @@ test("the API requires a signed preview, refuses stale previews and records one 
     if (id.endsWith(":batchUpdate")) {
       const batch = JSON.parse(options.body).requests;
       const pending = batch.filter((entry) => entry.addNamedRange).map((entry) => entry.addNamedRange.namedRange.namedRangeId);
-      assert.equal(pending.length, 2);
+      assert.equal(pending.length, batch.find((entry) => entry.appendCells).appendCells.rows.length);
       if (pending.some((reservation) => reservations.has(reservation))) {
         return Response.json({ error: { message: "Duplicate reservation" } }, { status: 400 });
       }
@@ -275,4 +321,26 @@ test("the API requires a signed preview, refuses stale previews and records one 
   assert.match(stillSaved.data.attachment.csv, /O-new/);
   assert.equal(commits, 2);
   assert.equal(messages.length, 1);
+
+  // The second chain is now back with the original owner. Preview a full chain and
+  // single record concurrently; confirming the single record invalidates the chain preview.
+  const recordPreview = { action: "preview", scope: "record", recordType: "deals", recordKey: reference(data, "deals", 1), recipient: recipient.email };
+  assert.equal((await call(former, { body: recordPreview })).status, 403);
+  const chainPreview = await call(admin, { body: { ...recordPreview, scope: "chain" } });
+  const individual = await call(admin, { body: recordPreview });
+  assert.ok(individual.data.token);
+  assert.equal(individual.data.customers[0].records.length, 1);
+  assert.equal(individual.data.customers[0].records[0].reference, "D-2");
+  const singleSaved = await call(admin, { body: { action: "confirm", token: individual.data.token, scope: "chain" } });
+  assert.equal(singleSaved.data.count, 1);
+  assert.equal((await call(admin, { body: { action: "confirm", token: individual.data.token } })).status, 409);
+  assert.equal((await call(admin, { body: { action: "confirm", token: chainPreview.data.token } })).status, 409);
+  const savedEvents = events.map((event) => JSON.parse(event.join("")));
+  assert.equal(projectOwnership("deals", data.deals, savedEvents)[1]["Account Owner"], newOwner);
+  assert.equal(projectOwnership("accounts", data.accounts, savedEvents)[0]["Lead Owner"], oldOwner);
+  assert.equal(projectOwnership("orders", data.orders, savedEvents)[1]["Account Owner"], oldOwner);
+  const verifiedChain = await call(admin, { body: { ...recordPreview, scope: "chain" } });
+  const linkedSaved = await call(admin, { body: { action: "confirm", token: verifiedChain.data.token } });
+  assert.equal(linkedSaved.data.count, 7);
+  assert.equal(projectOwnership("accounts", data.accounts, events.map((event) => JSON.parse(event.join(""))))[0]["Lead Owner"], newOwner);
 });

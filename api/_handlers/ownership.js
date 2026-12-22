@@ -1,7 +1,7 @@
 import { SHEETS } from "../_lib/crmConfig.js";
 import { getValues, resolveSheetTitle, rowsToObjects } from "../_lib/googleSheets.js";
 import {
-  loadOwnershipData, normalize, ownerPortfolio, ownershipChain, ownershipError, portfolioOwners, readOwnershipLedger, saveOwnershipTransfer, transferFingerprint,
+  loadOwnershipData, normalize, ownerPortfolio, ownershipChain, ownershipError, portfolioOwners, readOwnershipLedger, saveOwnershipTransfer, selectedOwnershipTransfer, transferFingerprint,
 } from "../_lib/ownership.js";
 import { ownershipReceipt, sendOwnershipReceipt } from "../_lib/ownershipReceipt.js";
 import { readCrmLoginProfile } from "../_lib/loginCredentials.js";
@@ -84,13 +84,24 @@ export default async function handler(req, res) {
 
     const recipient = users.find((user) => user.email === normalize(token?.recipient || body.recipient));
     if (!recipient) throw ownershipError("Choose a uniquely identified active CRM user.", 400);
+    const scope = token ? (token.scope || "portfolio") : (body.scope || "portfolio");
+    if (!["portfolio", "record", "chain"].includes(scope)) throw ownershipError("Unknown transfer scope.", 400);
+    const selectedType = token ? token.recordType : body.recordType;
+    const recordKey = token ? token.recordKey : body.recordKey;
     const source = normalize(token?.source || body.source);
     const sourceUser = directory.find((user) => [user.email, normalize(user.username)].includes(source));
     const sourceOwners = sourceUser ? [sourceUser.email, sourceUser.username] : [source];
-    if (sourceOwners.some((owner) => [recipient.email, normalize(recipient.username)].includes(normalize(owner)))) {
-      throw ownershipError("Choose a different new owner.", 400);
+    const isRecipient = (owner) => [recipient.email, normalize(recipient.username)].includes(normalize(owner));
+    let chains, blockers;
+    if (scope === "portfolio") {
+      if (sourceOwners.some(isRecipient)) throw ownershipError("Choose a different new owner.", 400);
+      ({ chains, blockers } = ownerPortfolio(data, ledger.events, sourceOwners));
+    } else {
+      const chain = selectedOwnershipTransfer(data, ledger.events, selectedType, recordKey, scope);
+      if (chain.changes.every((record) => isRecipient(record.owner))) throw ownershipError("The selected records already belong to this owner.", token ? 409 : 400);
+      chains = [chain];
+      blockers = [];
     }
-    const { chains, blockers } = ownerPortfolio(data, ledger.events, sourceOwners);
     if (!chains.length && !blockers.length) throw ownershipError("This owner has no remaining linked records to transfer.");
     const fingerprint = transferFingerprint(chains);
     if (token) {
@@ -106,11 +117,11 @@ export default async function handler(req, res) {
       });
     }
     const confirmation = blockers.length ? null : createSignedToken({
-      type: tokenType, actor: actor.email, recipient: recipient.email, source, fingerprint,
+      type: tokenType, actor: actor.email, recipient: recipient.email, source, fingerprint, scope, recordType: selectedType, recordKey,
       exp: Math.floor(Date.now() / 1000) + 600,
     });
     return res.status(200).json({
-      token: confirmation, source: sourceUser?.username || body.source, recipient: recipient.username, blockers,
+      token: confirmation, source: scope === "portfolio" ? (sourceUser?.username || body.source) : undefined, scope, recipient: recipient.username, blockers,
       customers: chains.map(({ customer, label, changes }) => ({
         customer, label,
         records: changes.map(({ type, label: name, reference, owner }) => ({ type, label: name, reference, owner })),

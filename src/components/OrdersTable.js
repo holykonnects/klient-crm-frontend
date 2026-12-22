@@ -180,7 +180,7 @@ function OrdersTable() {
   const validationUrl =
     "/api/orders?action=validation";
 
-  const ownership = useOwnershipHistory("orders");
+  const ownership = useOwnershipHistory("orders", () => fetchOrders());
 
   const fetchOrders = async () => {
     setLoading(true);

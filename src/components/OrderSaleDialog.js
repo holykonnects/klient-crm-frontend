@@ -4,6 +4,7 @@ import {
   DialogTitle, FormControl, Grid, InputLabel, MenuItem, Select, TextField,
 } from "@mui/material";
 import { buildOrderSalePrefill, salesTrackerOrderLabel } from "../utils/salesTrackerPrefill";
+import SalesEntityAutocomplete from "./SalesEntityAutocomplete";
 
 const SALES_API = "/api/sales-tracker";
 const ENTITY_TYPES = ["Account", "Deal", "Order"];
@@ -168,13 +169,12 @@ export default function OrderSaleDialog({ open, order, user, onClose }) {
             </FormControl>
           </Grid>
           <Grid item xs={12} sm={6}>
-            <FormControl fullWidth size="small" disabled={!selectedType}>
-              <InputLabel sx={inputSx}>{selectedType ? `Select ${selectedType}` : "Select Account / Deal / Order"}</InputLabel>
-              <Select value={selectedEntity} label={selectedType ? `Select ${selectedType}` : "Select Account / Deal / Order"} onChange={(event) => changeField(entitySelectionColumn, event.target.value)} sx={inputSx}>
-                {selectedEntity && !selectionOptions.includes(selectedEntity) ? <MenuItem value={selectedEntity}>{selectedEntity}</MenuItem> : null}
-                {selectionOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-              </Select>
-            </FormControl>
+            <SalesEntityAutocomplete
+              entityType={selectedType}
+              options={selectionOptions}
+              value={selectedEntity}
+              onChange={(value) => changeField(entitySelectionColumn, value)}
+            />
           </Grid>
           {modalColumns.map((field) => {
             const isSerial = field === "S.No" || field === "S No";

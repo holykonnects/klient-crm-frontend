@@ -66,19 +66,29 @@ export function ownershipRecordKey(type, row) {
 export function ownershipIndex(events) {
   const byRecord = new Map();
   const byCustomerId = new Map();
-  for (const event of events) {
-    for (const record of event.records) for (const key of record.keys) byRecord.set(key, event);
-    for (const id of event.customerIds) byCustomerId.set(id, event);
+  const sequence = new Map();
+  const chainByRecord = new Map();
+  for (const [position, event] of events.entries()) {
+    sequence.set(event, position);
+    for (const record of event.records) for (const key of record.keys) {
+      byRecord.set(key, event);
+      if (event.scope !== "record") chainByRecord.set(key, event);
+    }
+    if (event.scope !== "record") for (const id of event.customerIds) byCustomerId.set(id, event);
   }
-  return { byRecord, byCustomerId };
+  return { byRecord, byCustomerId, sequence, chainByRecord };
 }
 
 export function currentTransfer(index, type, row) {
-  const direct = recordKeys(type, row).map((key) => index.byRecord.get(key)).find(Boolean);
-  const linkedDeal = type === "orders" && dealId(row) && index.byRecord.get(`deals:${dealId(row)}`);
+  const latest = (candidates) => candidates.filter(Boolean).sort((a, b) => index.sequence.get(b) - index.sequence.get(a))[0];
+  const direct = latest(recordKeys(type, row).map((key) => index.byRecord.get(key)));
+  const linkedDeal = type === "orders" && dealId(row) && index.chainByRecord.get(`deals:${dealId(row)}`);
   const matches = unique(customerIds(row).map((id) => index.byCustomerId.get(id)));
   if (matches.length > 1 && new Set(matches.map((event) => event.customer)).size > 1) return undefined;
-  return matches[0] || direct || linkedDeal || undefined;
+  const inherited = latest(matches);
+  if (direct?.scope === "record") return latest([direct, inherited, linkedDeal]);
+  // A single-deal transfer does not change existing or future orders.
+  return inherited || direct || (linkedDeal?.scope !== "record" ? linkedDeal : undefined) || undefined;
 }
 
 export function projectOwnership(type, rows, events) {
@@ -226,6 +236,34 @@ export function ownershipChain(data, events, type, recordKey) {
   }
 }
 
+// A record transfer shares the customer's revision lock but never inherits by customer.
+export function selectedOwnershipTransfer(data, events, type, recordKey, scope) {
+  if (!["record", "chain"].includes(scope) || !ownershipTypes.includes(type) || !recordKey) {
+    throw ownershipError("Select a saved CRM record and transfer scope.", 400);
+  }
+  const graph = ownershipGraph(data, events);
+  const candidates = graph.records.filter((record) => record.type === type && record.keys.includes(recordKey));
+  const selected = candidates[0];
+  if (candidates.length !== 1 || selected.ids.length !== 1 || !graph.knownIds.has(selected.ids[0]) ||
+      selected.conflictingAccountIds || !selected.keys.length ||
+      selected.keys.some((key) => graph.records.some((record) => record !== selected && record.keys.includes(key)))) {
+    throw ownershipError("This record cannot be uniquely identified. Reconcile its IDs before transferring.");
+  }
+  const customer = selected.ids[0];
+  if (scope === "chain") return customerChain(graph, customer);
+  // Legacy deal aliases are not enough to identify one deal within a grouped table.
+  if (type === "deals" && selected.keys.filter((key) => !key.startsWith("deals:legacy:")).length !== 1) {
+    throw ownershipError("This deal needs a unique Deal ID before an individual transfer.");
+  }
+  const customerAliases = unique([customer, ...[...graph.accountsById].filter(([, targets]) => targets.size === 1 && targets.has(customer)).map(([id]) => id)]).sort();
+  const history = events.filter((event) => event.customer === customer || customerAliases.some((id) => event.customerIds.includes(id)));
+  const { keys, label, reference, owner, details } = selected;
+  return {
+    scope: "record", customer, customerIds: customerAliases, revision: history.at(-1)?.id || "",
+    label, changes: [{ type, keys: [...keys].sort(), label, reference, owner, details }],
+  };
+}
+
 export function portfolioOwners(data, events) {
   const graph = ownershipGraph(data, events);
   const byName = new Map();
@@ -339,7 +377,7 @@ export async function saveOwnershipTransfer(ledger, chains, to, actor) {
   const batchId = randomUUID();
   const events = chains.map((chain) => ({
     id: randomUUID(), batchId, customer: chain.customer, customerIds: chain.customerIds,
-    to, actor, at, records: chain.changes,
+    to, actor, at, records: chain.changes, ...(chain.scope === "record" ? { scope: "record" } : {}),
   }));
   const sheetId = ledger.sheet?.sheetId ?? (Math.max(0, ...ledger.properties.map((prop) => prop.sheetId)) + 1);
   const requests = ledger.sheet ? [] : [

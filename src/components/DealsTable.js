@@ -291,7 +291,7 @@ function DealsTable() {
   const validationUrl =
     "/api/deals?action=validation";
 
-  const ownership = useOwnershipHistory("deals");
+  const ownership = useOwnershipHistory("deals", () => fetchDeals());
 
   const fetchDeals = async () => {
     setLoading(true);

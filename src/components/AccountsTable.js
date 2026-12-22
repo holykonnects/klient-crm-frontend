@@ -341,6 +341,7 @@ function AccountsTable() {
   const username = user?.username;
   const role = user?.role;
 
+  const [ownershipRefresh, setOwnershipRefresh] = useState(0);
   const dataUrl =
     "/api/accounts";
   const validationUrl =
@@ -383,9 +384,9 @@ function AccountsTable() {
       .then((res) => res.json())
       .then(setValidationData)
       .catch(() => {});
-  }, [username, role]);
+  }, [username, role, ownershipRefresh]);
 
-  const ownership = useOwnershipHistory("accounts");
+  const ownership = useOwnershipHistory("accounts", () => setOwnershipRefresh((n) => n + 1));
 
   const handleSort = useCallback(
     (key) => {

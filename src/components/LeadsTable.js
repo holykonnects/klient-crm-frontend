@@ -471,7 +471,7 @@ const LeadsTable = () => {
   const handleOpenEdit = useCallback((row) => setEditRow(row), []);
 
   // Memoize the table body so unrelated state (like modal typing) doesn't rebuild rows
-  const ownership = useOwnershipHistory("leads");
+  const ownership = useOwnershipHistory("leads", revalidate);
   const tableBodyMemo = useMemo(() => (
     <TableBody>
       {pagedRows.map((lead, index) => (

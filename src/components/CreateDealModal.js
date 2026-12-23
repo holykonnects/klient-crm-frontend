@@ -1,5 +1,6 @@
 // CreateDealModal.js
 import React from 'react';
+import { HandheldRecordClose, recordMenuProps } from './HandheldRecordModal';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions,
   Button, Grid, TextField, Select, MenuItem, InputLabel, FormControl
@@ -14,6 +15,7 @@ const CreateDealModal = ({ open, onClose, dealData, onChange, onSubmit, validati
         <InputLabel>{label}</InputLabel>
         <Select
           name={key}
+          MenuProps={recordMenuProps}
           value={dealData[key] || ''}
           onChange={onChange}
           label={label}
@@ -37,12 +39,12 @@ const CreateDealModal = ({ open, onClose, dealData, onChange, onSubmit, validati
   );
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>Create Deal</DialogTitle>
+    <Dialog className="crm-record-modal" open={open} onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>Create Deal<HandheldRecordClose onClose={onClose} /></DialogTitle>
       <DialogContent dividers>
         <Grid container spacing={2}>
           {Object.keys(dealData).map((key, i) => (
-            <Grid item xs={6} key={i}>
+            <Grid item xs={6} className="crm-record-modal-field" key={i}>
               {renderField(key, key)}
             </Grid>
           ))}

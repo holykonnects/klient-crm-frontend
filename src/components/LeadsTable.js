@@ -1,4 +1,5 @@
 // LeadsTable.js — typing-snappy + Lead ID search + latest-updated sort + optimistic save + live revalidate
+import { HandheldRecordClose, useHandheldRecordModal, recordMenuProps } from './HandheldRecordModal';
 import { ownershipColumns, useOwnershipHistory } from "./OwnershipActions";
 import React, {
   useEffect,
@@ -102,6 +103,7 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
   onSubmit,
   submitting
 }) {
+  const handheld = useHandheldRecordModal();
   const [form, setForm] = useState(() => row || {});
   useEffect(() => { setForm(row || {}); }, [row]);
 
@@ -119,15 +121,16 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
   }, [onSubmit, form]);
 
   return (
-    <Dialog open={open} onClose={submitting ? undefined : onClose} maxWidth="md" fullWidth keepMounted>
-      <DialogTitle>Edit Lead</DialogTitle>
-      <form onSubmit={handleSubmit} onKeyDown={(e) => {
+    <Dialog className="crm-record-modal" open={open} onClose={submitting ? undefined : onClose} maxWidth="md" fullWidth keepMounted>
+      <DialogTitle>Edit Lead<HandheldRecordClose onClose={onClose} disabled={submitting} /></DialogTitle>
+      <form className="crm-record-modal-form" onSubmit={handleSubmit} onKeyDown={(e) => {
         if (submitting && (e.key === 'Enter' || e.key === 'NumpadEnter')) e.preventDefault();
       }}>
-        <DialogContent dividers>
+        <DialogContent dividers className="crm-record-modal-with-footer">
+          <div className="crm-record-modal-fields">
           <Grid container spacing={2}>
             {row && ownershipColumns(row).map((key, i) => (
-              <Grid item xs={6} key={key}>
+              <Grid item xs={6} className="crm-record-modal-field" key={key}>
                 {validationOptions?.[key] ? (
                   <FormControl fullWidth size="small" disabled={submitting || key === 'Lead Owner'}>
                     <InputLabel>{key}</InputLabel>
@@ -136,7 +139,7 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
                       value={form[key] ?? ''}
                       onChange={handleChange}
                       label={key}
-                      MenuProps={{ disablePortal: true }}
+                      MenuProps={{ ...recordMenuProps, disablePortal: true }}
                     >
                       {validationOptions[key].map((opt, idx) => (
                         <MenuItem key={idx} value={opt}>{opt}</MenuItem>
@@ -152,15 +155,16 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
                     onChange={handleChange}
                     size="small"
                     disabled={submitting || key === 'Lead Owner'}
-                    autoFocus={i === 0}
+                    autoFocus={!handheld && i === 0}
                     inputProps={{ autoComplete: 'off', spellCheck: 'false' }}
                   />
                 )}
               </Grid>
             ))}
           </Grid>
+          </div>
 
-          <Box mt={3} display="flex" justifyContent="flex-end" gap={1}>
+          <Box className="crm-record-modal-footer" mt={3} display="flex" justifyContent="flex-end" gap={1}>
             <Button onClick={onClose} disabled={submitting} variant="text">Cancel</Button>
             <Button type="submit" variant="contained" sx={{ backgroundColor: '#6495ED' }} disabled={submitting}>
               {submitting ? 'Saving…' : 'Save Changes'}
@@ -665,12 +669,12 @@ const LeadsTable = () => {
         />
 
         {/* View Modal */}
-        <Dialog open={!!viewRow} onClose={() => setViewRow(null)} maxWidth="md" fullWidth keepMounted>
-          <DialogTitle>View Lead</DialogTitle>
+        <Dialog className="crm-record-modal" open={!!viewRow} onClose={() => setViewRow(null)} maxWidth="md" fullWidth keepMounted>
+          <DialogTitle>View Lead<HandheldRecordClose onClose={() => setViewRow(null)} /></DialogTitle>
           <DialogContent dividers>
             <Grid container spacing={2}>
               {viewRow && Object.entries(viewRow).filter(([key]) => key !== "_ownershipRecord").map(([key, value]) => (
-                <Grid item xs={6} key={key}>
+                <Grid item xs={6} className="crm-record-modal-field" key={key}>
                   {isMobileColumn(key) ? (
                     <Box>
                       <Typography variant="caption" sx={{ fontFamily: 'Montserrat, sans-serif', color: 'text.secondary' }}>
@@ -706,9 +710,10 @@ const LeadsTable = () => {
         </Dialog>
 
         {/* Logs Modal - FULL ROWS, NEWEST FIRST */}
-        <Dialog open={logsOpen} onClose={() => setLogsOpen(false)} maxWidth="lg" fullWidth keepMounted>
+        <Dialog className="crm-record-modal crm-record-modal-log" open={logsOpen} onClose={() => setLogsOpen(false)} maxWidth="lg" fullWidth keepMounted>
           <DialogTitle>
             Lead Change Logs
+            <HandheldRecordClose onClose={() => setLogsOpen(false)} />
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               {logsKeyInfo.company ? `${logsKeyInfo.company} • ` : ''}
               {logsKeyInfo.name ? `${logsKeyInfo.name} • ` : ''}

@@ -24,6 +24,7 @@ import {
 import { ensureUpdateAuditHeaders, UPDATE_AUDIT_HEADERS, withUpdateAudit } from "./updateAudit.js";
 
 import { dealConflict, newDealId, resolveDeal } from "./dealIdentity.js";
+import { prepareLeadSave } from "./leadIdentity.js";
 
 const FILE_FIELDS = ["Attach Purchase Order", "Attach Drawing", "Attach BOQ", "Proforma Invoice"];
 export const MAX_ORDER_ATTACHMENT_BYTES = 2 * 1024 * 1024;
@@ -122,22 +123,19 @@ export async function handleLeadPost({ leadsConfig, accountsConfig, payload }) {
   const values = await getValues(leadsConfig.spreadsheetId, sheetName);
   const existingHeaders = values[0] || [];
   if (!existingHeaders.length) throw new Error(`No headers found in ${sheetName}`);
+  // Validate before header writes, lead append, notifications or Account transfer.
+  const prepared = prepareLeadSave(values, payload || {});
+  const previousLead = prepared.previous;
+  let data = await withUpdateAudit(prepared.data);
   const headers = await ensureUpdateAuditHeaders(leadsConfig, sheetName, existingHeaders);
-
-  let data = await withUpdateAudit({ ...(payload || {}) });
   const timestamp = data.Timestamp || formatTimestamp();
   data.Timestamp = timestamp;
-  const existingLeadId = String(data["Lead ID"] ?? "").trim() || findExistingLeadId(values, headers, data["Mobile Number"]);
-  if (existingLeadId && (/^[\d.]+e[+-]?\d+$/i.test(String(existingLeadId).trim()) ||
-    (typeof data["Lead ID"] === "number" && !Number.isSafeInteger(data["Lead ID"])) ||
-    (typeof existingLeadId === "number" && !Number.isSafeInteger(existingLeadId)))) {
-    throw new Error("This Lead ID has been converted to a rounded number. Refresh the lead after its ID is restored as text before updating it.");
-  }
   const leadIdColumn = headers.indexOf("Lead ID");
-  data["Lead ID"] = existingLeadId ? String(existingLeadId).trim()
-    : generateLeadId(timestamp, values.slice(1).map((row) => row[leadIdColumn]));
-  data["Prefilled Link"] = data["Prefilled Link"] || buildLeadPrefilledLink(data);
-  const previousLead = findPreviousRecord(values, headers, data, [["Lead ID"], ["Mobile Number"]]);
+  data["Lead ID"] = prepared.id || generateLeadId(timestamp, values.slice(1).map((row) => row[leadIdColumn]));
+  // Keep existing links unless the mobile was corrected or no link exists.
+  if (!data["Prefilled Link"] || previousLead?.["Mobile Number"] !== data["Mobile Number"]) {
+    data["Prefilled Link"] = buildLeadPrefilledLink(data) || data["Prefilled Link"];
+  }
   if (previousLead) data = setRecordOwner("leads", data, recordOwner("leads", previousLead));
   data = await inheritOwnership("leads", data);
 
@@ -151,14 +149,17 @@ export async function handleLeadPost({ leadsConfig, accountsConfig, payload }) {
     status: notification.notificationStatus,
   });
 
-  const qualifiedTransfer = await maybeTransferQualifiedLead({
-    accountsConfig,
-    lead: data,
-  });
+  // Legacy already-qualified records remain editable, but cannot create
+  // a new Account with an invalid or missing contact.
+  const qualifiedTransfer = prepared.legacyPending
+    ? { ok: true, transferred: false, reason: "mobile_pending" }
+    : await maybeTransferQualifiedLead({ accountsConfig, lead: data });
 
   return {
     ok: true,
     leadId: data["Lead ID"],
+    mobileNumber: data["Mobile Number"],
+    mobileWarning: prepared.mobileWarning,
     qualifiedTransfer,
     notification,
   };
@@ -356,22 +357,6 @@ async function persistNotificationStatus({ config, sheetName, headers, appendRes
   const rowNumber = appendedRowNumber(appendResult);
   if (!status || columnIndex < 0 || !rowNumber) return;
   await updateCell(config.spreadsheetId, sheetName, rowNumber, columnIndex + 1, status);
-}
-
-function findExistingLeadId(values, headers, mobileNumber) {
-  const mobile = String(mobileNumber || "").trim();
-  if (!mobile) return "";
-  const mobileIndex = headers.indexOf("Mobile Number");
-  const leadIdIndex = headers.indexOf("Lead ID");
-  if (mobileIndex < 0 || leadIdIndex < 0) return "";
-
-  for (let i = values.length - 1; i >= 1; i--) {
-    const row = values[i] || [];
-    if (String(row[mobileIndex] || "").trim() === mobile && row[leadIdIndex]) {
-      return String(row[leadIdIndex]).trim();
-    }
-  }
-  return "";
 }
 
 function findPreviousRecord(values, headers, data, keySets) {

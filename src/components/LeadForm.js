@@ -2,11 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Box, Typography, TextField, Button, Grid, MenuItem,
   createTheme, ThemeProvider, Paper, Select, InputLabel, FormControl,
-  InputAdornment, Alert
+  Alert, Checkbox, FormControlLabel
 } from '@mui/material';
 import LoadingOverlay from './LoadingOverlay'; // Adjust path if needed
 import { useAuth } from './AuthContext';
 import { getLeadSaveMessage } from '../utils/leadTransferStatus';
+import { inspectLeadMobile, isLeadMobileField as isMobileField, isQualifiedLead, validateLeadMobile, leadMobileDuplicate, leadRecordKey } from '../utils/leadMobile';
+import { latestCrmRows } from '../utils/crmTableUtils';
 
 const theme = createTheme({
   typography: {
@@ -14,36 +16,6 @@ const theme = createTheme({
     fontSize: 9
   }
 });
-
-const isMobileField = (field = '') =>
-  String(field).trim().toLowerCase() === 'mobile number';
-
-const normalizeLeadMobile = (value = '') => {
-  const raw = String(value || '').trim();
-  let digits = raw.replace(/\D/g, '');
-
-  if (raw.startsWith('+91')) {
-    digits = digits.slice(2);
-  } else if (digits.length > 10 && digits.startsWith('91')) {
-    digits = digits.slice(2);
-  }
-
-  if (digits.length > 10) {
-    digits = digits.slice(-10);
-  }
-
-  return digits.slice(0, 10);
-};
-
-const sanitizeMobileFields = (values = {}) => {
-  const cleaned = { ...values };
-  Object.keys(cleaned).forEach((key) => {
-    if (isMobileField(key)) {
-      cleaned[key] = normalizeLeadMobile(cleaned[key]);
-    }
-  });
-  return cleaned;
-};
 
 function LeadForm() {
   const { user } = useAuth();
@@ -53,6 +25,8 @@ function LeadForm() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [existingLeads, setExistingLeads] = useState([]);
+  const [contactConfirmed, setContactConfirmed] = useState(false);
 
   const formSubmitUrl = '/api/leads';
   const dropdownUrl = '/api/leads?action=validation';
@@ -64,7 +38,8 @@ function LeadForm() {
         const data = await response.json();
         if (!response.ok) throw new Error(data?.error || `Leads failed with status ${response.status}`);
         if (!Array.isArray(data)) throw new Error(data?.error || 'Leads did not return a row array');
-        const fieldNames = Object.keys(data[0] || {});
+        const fieldNames = Object.keys(data[0] || {}).filter(field => !['Lead ID', '_ownershipRecord'].includes(field));
+        setExistingLeads(latestCrmRows(data, leadRecordKey, ['Lead Updated Time']));
         setLoadError('');
         setFields(fieldNames);
         initializeForm(fieldNames);
@@ -107,9 +82,10 @@ function LeadForm() {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    if (isMobileField(name) || name === 'Lead Status') setContactConfirmed(false);
     setFormValues(prev => ({
       ...prev,
-      [name]: isMobileField(name) ? normalizeLeadMobile(value) : value
+      [name]: value
     }));
   };
 
@@ -121,9 +97,9 @@ function LeadForm() {
   const isBlank = (v) => v == null || String(v).trim() === '';
 
   // Trim everything first
-  const trimmedValues = sanitizeMobileFields(Object.fromEntries(
+  const trimmedValues = Object.fromEntries(
     Object.entries(formValues).map(([k, v]) => [k, isBlank(v) ? '' : String(v).trim()])
-  ));
+  );
 
   // 1) Block completely empty submissions (ignores "Timestamp" if present)
   const keysExclTimestamp = Object.keys(trimmedValues).filter(
@@ -146,12 +122,13 @@ function LeadForm() {
     return;
   }
 
-  const mobileKey = fields.find((h) => isMobileField(h));
-  if (mobileKey && !isBlank(trimmedValues[mobileKey]) && trimmedValues[mobileKey].length !== 10) {
-    alert('⚠️ Please enter a valid 10 digit mobile number. Do not include +91.');
+  const validation = validateLeadMobile(trimmedValues, null, contactConfirmed);
+  if (validation.error) {
+    alert(validation.error);
     setSubmitting(false);
     return;
   }
+  if (fields.some(isMobileField)) trimmedValues['Mobile Number'] = validation.mobile.number;
 
   // 3) Build payload after validation
   const now = new Date();
@@ -162,6 +139,8 @@ function LeadForm() {
 
   const payload = {
     ...trimmedValues,
+    leadMutation: 'create',
+    mobileContactConfirmed: contactConfirmed,
     Timestamp: timestamp,
     updatedByName: user?.username || user?.email || '',
     updatedByEmail: user?.email || user?.username || ''
@@ -177,19 +156,25 @@ function LeadForm() {
     if (!res.ok) throw new Error(result?.error || 'Lead submission failed.');
 
     const saveStatus = getLeadSaveMessage(result, payload['Lead Status'], 'submitted');
-    alert(`${saveStatus.confirmed ? '✅' : '⚠️'} ${saveStatus.message}`);
+    alert(`${saveStatus.confirmed ? '✅' : '⚠️'} ${saveStatus.message}${result.mobileWarning ? '\n' + result.mobileWarning : ''}`);
+    setExistingLeads(prev => [{ ...payload, 'Lead ID': result.leadId, 'Mobile Number': result.mobileNumber }, ...prev]);
+    setContactConfirmed(false);
     // Reset the form
     const reset = {};
     Object.keys(formValues).forEach((k) => (reset[k] = ''));
     setFormValues(reset);
   } catch (error) {
     console.error('❌ Error submitting lead:', error);
-    alert('❌ Submission failed. Please try again.');
+    alert(error.message || 'Submission failed. Please try again.');
   } finally {
     setSubmitting(false);
   }
 };
 
+
+  const qualifying = isQualifiedLead(formValues['Lead Status']);
+  const mobile = inspectLeadMobile(formValues['Mobile Number']);
+  const duplicateMobile = leadMobileDuplicate(existingLeads, formValues['Mobile Number']);
 
   if (loading) {
     return <LoadingOverlay />;
@@ -233,7 +218,7 @@ function LeadForm() {
           <Grid container spacing={2}>
             {fields.map((field, index) => (
               <Grid item xs={12} sm={6} key={index}>
-                {dropdownOptions[field] ? (
+                {dropdownOptions[field] && !isMobileField(field) ? (
                   <FormControl fullWidth size="small">
                     <InputLabel>{field}</InputLabel>
                     <Select
@@ -256,14 +241,11 @@ function LeadForm() {
                     onChange={handleChange}
                     size="small"
                     type={isMobileField(field) ? 'tel' : 'text'}
-                    helperText={isMobileField(field) ? 'Enter 10 digit mobile number. +91 is removed automatically.' : ''}
-                    InputProps={isMobileField(field) ? {
-                      startAdornment: <InputAdornment position="start">+91</InputAdornment>
-                    } : undefined}
+                    required={isMobileField(field) && qualifying}
+                    error={isMobileField(field) && mobile.kind === 'invalid'}
+                    helperText={isMobileField(field) ? (mobile.kind === 'invalid' ? mobile.message : duplicateMobile ? 'Also listed on another lead. Check the contact.' : qualifying ? 'Required to qualify.' : 'Optional until qualification.') : ''}
                     inputProps={isMobileField(field) ? {
-                      maxLength: 10,
-                      inputMode: 'numeric',
-                      pattern: '[0-9]*'
+                      inputMode: 'tel', autoComplete: 'tel'
                     } : undefined}
                   />
                 )}
@@ -271,6 +253,9 @@ function LeadForm() {
             ))}
           </Grid>
 
+          {qualifying && mobile.kind === 'valid' && (
+            <FormControlLabel sx={{ mt: 2 }} control={<Checkbox checked={contactConfirmed} onChange={e => setContactConfirmed(e.target.checked)} />} label="I have contacted this lead on this mobile number." />
+          )}
           <Box mt={3} display="flex" justifyContent={{ xs: 'stretch', sm: 'flex-end' }}>
             <Button
               type="submit"

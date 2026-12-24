@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { templateDescriptionLayout, templateCommercials, fitTemplatePhoto, quotationPhotoDimensions, templateImageFormula, populateNewTemplate } from '../api/_lib/quotationPdfExport.js';
+import { templateDescriptionLayout, templatePrintTextSize, templateCommercials, fitTemplatePhoto, quotationPhotoDimensions, templateImageFormula, populateNewTemplate } from '../api/_lib/quotationPdfExport.js';
 import { allItemsChargeValue, applyQuotationCommercialPricing, applyQuotationCommercialSettings } from '../src/utils/quotationOutput.js';
 import { quotationCommercialSummary, quotationChargeAmount } from '../src/utils/quotationCommercials.js';
 
@@ -14,15 +14,18 @@ test('preserve the original New Template print range, margins, column widths, an
  assert.doesNotMatch(source, /dimension: "COLUMNS"|renderQuotationPrint/);
  assert.match(source, /horizontalAlignment: "CENTER", verticalAlignment: "MIDDLE", padding: \{ top: 2, bottom: 2, left: 3, right: 3 \}/);
 });
-test('larger font fits within the exact original dynamic row heights', () => {
+test('text wraps without reducing the font, while original columns remain fixed', () => {
  const short = { description:'Short description' };
  const photo = { ...short,imageUrl:'https://example.test/photo.jpg' };
  assert.equal(templateDescriptionLayout(short,360).height,60);
  assert.equal(templateDescriptionLayout(photo,360).height,160);
  assert.equal(templateDescriptionLayout(short,360).fontSize,10);
  const long = { description:'Long quotation specification '.repeat(40) };
- assert.equal(templateDescriptionLayout(long,360).height,templateDescriptionLayout(long).height);
- assert.ok(templateDescriptionLayout(long,360).height<=380);
+ assert.equal(templateDescriptionLayout(long,360).fontSize,10);
+ assert.ok(templateDescriptionLayout(long,360).height>380);
+ const columns=[44,180,256,500,60,60,100,110];
+ assert.ok(templatePrintTextSize(columns,"portrait")>templatePrintTextSize(columns,"landscape"));
+ assert.ok(templatePrintTextSize(columns,"landscape")>=10);
 });
 test('all-items extra freight is added once, not charged for every row', () => {
  const original = [{freight:'400'},{freight:'500'},{freight:'600'}];
@@ -58,7 +61,8 @@ test('actual template population keeps original geometry and writes a single num
  const calls=[];
  const read=async (url,options)=>{
   if (options?.body) calls.push(JSON.parse(options.body));
-  if (url.includes('includeGridData')) return {sheets:[{properties:{sheetId:580725596,title:'New Template'},data:[{columnMetadata:[{pixelSize:140},{pixelSize:360}]}]}]};
+  if (url.includes('rowMetadata')) return {sheets:[{properties:{sheetId:580725596,title:'New Template'},data:[{rowMetadata:[{pixelSize:210}]}]}]};
+  if (url.includes('includeGridData')) return {sheets:[{properties:{sheetId:580725596,title:'New Template'},data:[{columnMetadata:[40,100,140,360,40,45,80,80].map(pixelSize=>({pixelSize}))}]}]};
   if (url.includes('/values/')) return {values:[]};
   return {};
  };
@@ -71,4 +75,6 @@ test('actual template population keeps original geometry and writes a single num
  assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
  const row18=ops.find(op=>op.updateDimensionProperties?.range.startIndex===17&&op.updateDimensionProperties?.range.endIndex===18&&op.updateDimensionProperties.fields==='pixelSize');
  assert.equal(row18.updateDimensionProperties.properties.pixelSize,160);
+ assert.ok(ops.some(op=>op.autoResizeDimensions?.dimensions.dimension==='ROWS'));
+ assert.equal(ops.filter(op=>op.updateDimensionProperties?.range.startIndex===17&&op.updateDimensionProperties?.range.endIndex===18&&op.updateDimensionProperties.fields==='pixelSize').at(-1).updateDimensionProperties.properties.pixelSize,210);
 });

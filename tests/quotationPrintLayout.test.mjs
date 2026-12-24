@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { templateDescriptionLayout, templatePrintTextSize, templateCommercials, fitTemplatePhoto, quotationPhotoDimensions, templateImageFormula, populateNewTemplate } from '../api/_lib/quotationPdfExport.js';
+import { templateDescriptionLayout, templatePrintTextSize, templateContinuationRows, templateRichCell, templateCommercials, fitTemplatePhoto, quotationPhotoDimensions, templateImageFormula, populateNewTemplate } from '../api/_lib/quotationPdfExport.js';
 import { allItemsChargeValue, applyQuotationCommercialPricing, applyQuotationCommercialSettings } from '../src/utils/quotationOutput.js';
 import { quotationCommercialSummary, quotationChargeAmount } from '../src/utils/quotationCommercials.js';
 
@@ -77,4 +77,30 @@ test('actual template population keeps original geometry and writes a single num
  assert.equal(row18.updateDimensionProperties.properties.pixelSize,160);
  assert.ok(ops.some(op=>op.autoResizeDimensions?.dimensions.dimension==='ROWS'));
  assert.equal(ops.filter(op=>op.updateDimensionProperties?.range.startIndex===17&&op.updateDimensionProperties?.range.endIndex===18&&op.updateDimensionProperties.fields==='pixelSize').at(-1).updateDimensionProperties.properties.pixelSize,210);
+});
+
+test('very long rich specification continues within the same table, with original quantity and photo on first row only',async()=>{
+ const columns=[44,180,256,500,60,60,100,110];
+ const html='<p><strong>'+('Long specification of materials and dimensions. '.repeat(70))+'</strong></p><p>END OF SPECIFICATION</p>';
+ const items=[{itemCode:'LONG',qty:2,rate:100,descHtml:html,imageUrl:'https://example.test/a.png'},{itemCode:'SHORT',qty:1,rate:100,description:'Short',imageUrl:'https://example.test/b.png'}];
+ const plan=templateContinuationRows(items,columns,'portrait');
+ const first=plan.rows.filter(row=>row.originalIndex===0);
+ assert.ok(first.length>1);
+ assert.equal(first.map(row=>row.descriptionCell.userEnteredValue.stringValue).join(''),templateRichCell(html,'').userEnteredValue.stringValue);
+ assert.ok(first.every(row=>row.layout.fontSize===plan.fontSize));
+ assert.ok(first.slice(1).every(row=>row.continuation&&!row.item.imageUrl&&!row.item.qty));
+ assert.equal(plan.imageRowIndices[1],first.length);
+ const calls=[];
+ const read=async(url,opts)=>{
+   if(opts?.body) calls.push(JSON.parse(opts.body));
+   if(url.includes('columnMetadata')) return {sheets:[{properties:{sheetId:580725596,title:'New Template'},data:[{columnMetadata:columns.map(pixelSize=>({pixelSize}))}]}]};
+   if(url.includes('rowMetadata')) return {sheets:[{properties:{sheetId:580725596,title:'New Template'},data:[{rowMetadata:plan.rows.map(()=>({pixelSize:200}))}]}]};
+   if(url.includes('/values/')) return {values:[]};
+   return {};
+ };
+ const result=await populateNewTemplate('test',{}, {meta:{layout:'portrait'},pricing:{freightAmount:2500},items},[{width:100,height:100},{width:100,height:100}],read);
+ const itemRows=calls.find(batch=>batch.valueInputOption==='USER_ENTERED').data.filter(row=>/!B\d+:N\d+$/.test(row.range));
+ assert.equal(itemRows.filter(row=>row.values[0][3]!== '').length,2);
+ assert.ok(itemRows.filter(row=>row.values[0][3]==='').every(row=>row.values[0].slice(7).every(value=>value==='')));
+ assert.deepEqual(result.imageRowIndices,plan.imageRowIndices);
 });

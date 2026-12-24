@@ -5,6 +5,26 @@ import { mutateCosting, POST_ACTIONS } from "../_lib/costingMutations.js";
 import { readCosting, EXTRA_GET_ACTIONS } from "../_lib/costingReads.js";
 import { exportCosting } from "../_lib/costingExports.js";
 import { dateMs } from "../_lib/costingStore.js";
+import { requireSession } from "../_lib/sessionAuth.js";
+import { readCrmLoginProfile } from "../_lib/loginCredentials.js";
+
+async function sharedExpenseActor(req) {
+  let session;
+  try { session = requireSession(req); } catch {
+    throw Object.assign(new Error("Please sign in again to record expenses."), { status: 401 });
+  }
+  const { spreadsheetId, sheetNames } = SHEETS.auth;
+  const title = await resolveSheetTitle(spreadsheetId, sheetNames);
+  const matches = rowsToObjects(await getValues(spreadsheetId, title)).filter((row) => {
+    const profile = readCrmLoginProfile(row);
+    return profile.email && profile.email.toLowerCase() === session.email &&
+      !["inactive", "disabled", "archived", "removed"].includes(clean(row.Status || row["Account Status"]).toLowerCase()) &&
+      !["no", "false", "0"].includes(clean(row.Active).toLowerCase());
+  });
+  const profile = matches.length === 1 ? readCrmLoginProfile(matches[0]) : null;
+  if (!profile?.pageAccess.includes("Costing")) throw Object.assign(new Error("You do not have access to Costing."), { status: 403 });
+  return profile.username;
+}
 const cache = new Map();
 
 export default async function handler(req, res) {
@@ -29,6 +49,12 @@ export default async function handler(req, res) {
       const payload = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
       if (!POST_ACTIONS.has(payload.action)) return res.status(400).json({ success: false, error: `Unknown costing action: ${payload.action || "(empty)"}` });
       const started = Date.now();
+      if (["addSharedExpense", "addSiteExpenseBatch"].includes(payload.action)) {
+        const actor = await sharedExpenseActor(req);
+        payload.data = payload.action === "addSharedExpense"
+          ? { ...payload.data, expense: { ...payload.data?.expense, "Entered By": actor } }
+          : { ...payload.data, actor };
+      }
       const result = await mutateCosting(payload, await getValidation());
       cache.clear();
       res.setHeader("Server-Timing", `costing;dur=${Date.now() - started}`);
@@ -37,7 +63,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ success: false, error: "Method Not Allowed" });
   } catch (error) {
     console.error("COSTING_API_ERROR", error.cause?.message || error.message);
-    return res.status(error.code === "SAVE_UNCONFIRMED" ? 502 : 500).json({ success: false, error: error.message || String(error), code: error.code });
+    return res.status(error.status || (error.code === "SAVE_UNCONFIRMED" ? 502 : 500)).json({ success: false, error: error.message || String(error), code: error.code });
   }
 }
 

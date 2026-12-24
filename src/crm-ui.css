@@ -611,3 +611,48 @@ select,
     overscroll-behavior: contain;
   }
 }
+
+/* Costing only: handheld forms fill the screen, retain reachable actions
+   and use 16px inputs to avoid iOS focus zoom. */
+@media (max-width: 767px) {
+  .crm-costing-modal .MuiDialog-paper {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    overflow: hidden;
+  }
+  .crm-costing-modal .MuiDialogTitle-root {
+    flex-shrink: 0;
+    font-size: 17px !important;
+    padding: 10px 16px !important;
+  }
+  .crm-costing-modal .MuiDialogContent-root {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 12px !important;
+    overscroll-behavior: contain;
+  }
+  .crm-costing-modal .MuiTextField-root .MuiInputBase-input,
+  .crm-costing-modal .MuiSelect-select {
+    font-size: 16px !important;
+    min-width: 0;
+  }
+  .crm-costing-modal .MuiInputBase-root {
+    min-height: 44px;
+    min-width: 0;
+  }
+  .crm-costing-modal .MuiDialogActions-root {
+    flex-shrink: 0;
+    padding: 10px 12px max(12px, env(safe-area-inset-bottom)) !important;
+  }
+  .crm-costing-modal .MuiDialogActions-root .MuiButton-root {
+    flex: 1 1 0;
+    min-height: 44px;
+    margin-left: 0;
+  }
+}

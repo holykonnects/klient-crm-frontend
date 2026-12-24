@@ -235,3 +235,108 @@ test("empty line items cannot create a new sheet", async () => {
   await assert.rejects(mutateCosting({ action: "createCostSheetAndAddLineItems", data: { costSheetData: cost, items: [{}] } }, validation, f.open), /empty/);
   assert.equal(f.batches().length, 0);
 });
+
+test("shared expense allocates exact gross, net and GST in one atomic batch", async () => {
+  const f = fixture({ costs: [cost, { ...cost, "Cost Sheet ID": "CS-2", Owner: "Other" }, { ...cost, "Cost Sheet ID": "CS-3" }] });
+  const expense = { "Expense Paid To": "Supervisor", Particular: "Travel", "Head Name": "Materials", "Expense Date": "2026-12-24", "Payment Status": "paid", "Payment Source": "Company Paid", "Total Amount": "12000.01", "GST %": "18", "Entered By": "Finance" };
+  const data = { requestId: "00000000-0000-4000-8000-000000000001", expense, allocations: ["CS-1", "CS-2", "CS-3"].map(costSheetId => ({ costSheetId })), splitMode: "equal" };
+  const result = await mutateCosting({ action: "addSharedExpense", data }, validation, f.open);
+  assert.equal(result.count, 3);
+  assert.equal(f.batches().length, 1);
+  const batch = f.batches()[0], rows = appended(batch, 1);
+  assert.deepEqual(rows.map(r => value(r, LINE_HEADERS, "Cost Sheet ID")), ["CS-1", "CS-2", "CS-3"]);
+  assert.deepEqual(rows.map(r => value(r, LINE_HEADERS, "Total Amount")), [4000.01, 4000, 4000]);
+  assert.equal(rows.reduce((s,r) => s + Math.round(value(r, LINE_HEADERS, "Total Amount") * 100), 0), 1200001);
+  assert.equal(rows.reduce((s,r) => s + Math.round(value(r, LINE_HEADERS, "GST Amount") * 100), 0), Math.round(1200001*18/118));
+  assert.equal(value(rows[1], LINE_HEADERS, "Owner"), "Other");
+  assert.equal(value(rows[1], LINE_HEADERS, "Expense Paid To"), "Supervisor");
+  assert.equal(value(rows[0], LINE_HEADERS, "Entered By"), "Finance");
+  assert.ok(rows.every(r => value(r, LINE_HEADERS, "Shared Expense ID") === result.sharedExpenseId));
+  assert.equal(batch.filter(r => r.addNamedRange).length, 1);
+  for (const id of ["CS-1", "CS-2", "CS-3"]) assert.ok(batch.some(r => r.updateCells?.start.sheetId === 0 && r.updateCells?.rows[0].values[0].userEnteredValue.formulaValue?.includes(id)));
+  const repeat = fixture({ costs: [cost, { ...cost, "Cost Sheet ID": "CS-2" }, { ...cost, "Cost Sheet ID": "CS-3" }] });
+  await mutateCosting({ action: "addSharedExpense", data }, validation, repeat.open);
+  assert.equal(batch.find(r => r.addNamedRange).addNamedRange.namedRange.namedRangeId, repeat.batches()[0].find(r => r.addNamedRange).addNamedRange.namedRange.namedRangeId);
+});
+
+test("custom shared expense validates exact sums, duplicates, missing/archived sheets and advances before writing", async () => {
+  const expense = { "Expense Paid To": "Supervisor", Particular: "Travel", "Head Name": "Materials", "Expense Date": "2026-12-24", "Payment Status": "paid", "Payment Source": "Company Paid", "Total Amount": "12000", "GST %": "0" };
+  const data = { requestId: "00000000-0000-4000-8000-000000000002", expense, allocations: [{costSheetId:"CS-1", amount:"5000"},{costSheetId:"CS-2",amount:"7000"}], splitMode:"custom" };
+  const valid = fixture({ costs: [cost, {...cost,"Cost Sheet ID":"CS-2"}] });
+  await mutateCosting({ action: "addSharedExpense", data }, validation, valid.open);
+  assert.deepEqual(appended(valid.batches()[0],1).map(r=>value(r,LINE_HEADERS,"Total Amount")), [5000,7000]);
+  const invalid = [
+    [{...data, allocations:[{costSheetId:"CS-1",amount:"5000"},{costSheetId:"CS-2",amount:"6999"}]}, /add up exactly/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data, allocations:[{costSheetId:"CS-1",amount:"5000"},{costSheetId:"CS-1",amount:"7000"}]}, /different/, [cost]],
+    [data, /not found/, [cost]],
+    [data, /Archived/, [cost,{...cost,"Cost Sheet ID":"CS-2", Status:"Archived"}]],
+    [{...data, expense:{...expense,"Payment Source":"Advance"}}, /advances/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data, expense:{...expense,"Expense Paid To":""}}, /person/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+  ];
+  for (const [input, error, costs] of invalid) {
+    const f = fixture({costs});
+    await assert.rejects(mutateCosting({ action:"addSharedExpense", data:input }, validation, f.open), error);
+    assert.equal(f.batches().length, 0);
+  }
+});
+
+test("shared share edit retains attribution and exact existing tax rounding", async () => {
+  const original = {...item, "Shared Expense ID":"SHARED-X", "Expense Paid To":"Supervisor", "Entry Tag":"Shared Expense", Amount: 1.01, "GST %":18, "GST Amount": .19, "Total Amount":1.2};
+  const f = fixture({lines:[original]});
+  await mutateCosting({action:"updateLineItem",data:{costSheetId:"CS-1",lineItemId:"LI-1",updated:{...original,Details:"Updated note",Amount:1.016949,"GST Amount":.183051,"Expense Paid To":""}}},validation,f.open);
+  const row=appended(f.batches()[0],1)[0];
+  assert.equal(value(row,LINE_HEADERS,"Shared Expense ID"),"SHARED-X");
+  assert.equal(value(row,LINE_HEADERS,"Expense Paid To"),"Supervisor");
+  assert.equal(value(row,LINE_HEADERS,"GST Amount"),.19);
+});
+
+const siteEntry=(costSheetId,particular,total,extras={})=>({costSheetId,head:"Travel",subcategory:"Local travel",date:"2026-12-24",particular,amountMode:"total",total,gstPct:"0",paymentStatus:"paid",paymentSource:"Company Paid",...extras});
+const siteBatchId="10000000-0000-4000-8000-000000000001";
+test("multi-site expense records distinct line items for the same person, including multiple items at one site",async()=>{
+  const f=fixture({costs:[cost,{...cost,"Cost Sheet ID":"CS-2",Owner:"Other"},{...cost,"Cost Sheet ID":"CS-3"}]});
+  const data={person:"Supervisor",actor:"Finance",requestId:siteBatchId,items:[
+    siteEntry("CS-1","Local travel","5000"),
+    siteEntry("CS-1","Parking","500", {date:"2026-12-23"}),
+    siteEntry("CS-2","Materials","4000",{head:"Materials",subcategory:"Fittings",gstPct:"18",voucher:"INV-2"}),
+    siteEntry("CS-3","Labour","",{head:"Labour",amountMode:"quantity",qty:"3",rate:"1000",gstPct:"0",paymentStatus:"pending"}),
+  ]};
+  const result=await mutateCosting({action:"addSiteExpenseBatch",data},validation,f.open);
+  assert.equal(result.count,4);assert.equal(result.siteCount,3);assert.equal(result.totalAmount,12500);
+  assert.equal(f.batches().length,1);
+  const batch=f.batches()[0], rows=appended(batch,1);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Particular")),["Local travel","Parking","Materials","Labour"]);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Cost Sheet ID")),["CS-1","CS-1","CS-2","CS-3"]);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Total Amount")),[5000,500,4000,3000]);
+  assert.equal(value(rows[2],LINE_HEADERS,"Owner"),"Other");
+  assert.equal(value(rows[2],LINE_HEADERS,"GST Amount"),610.17);
+  assert.equal(value(rows[3],LINE_HEADERS,"QTY"),3);
+  assert.equal(value(rows[3],LINE_HEADERS,"Rate"),1000);
+  assert.ok(rows.every(r=>value(r,LINE_HEADERS,"Expense Paid To")==="Supervisor" && value(r,LINE_HEADERS,"Expense Batch ID")===result.expenseBatchId && value(r,LINE_HEADERS,"Entered By")==="Finance"));
+  assert.equal(batch.filter(r=>r.addNamedRange).length,1);
+  const again=fixture({costs:[cost,{...cost,"Cost Sheet ID":"CS-2"},{...cost,"Cost Sheet ID":"CS-3"}]});
+  await mutateCosting({action:"addSiteExpenseBatch",data},validation,again.open);
+  assert.equal(batch.find(r=>r.addNamedRange).addNamedRange.namedRange.namedRangeId,again.batches()[0].find(r=>r.addNamedRange).addNamedRange.namedRange.namedRangeId);
+});
+test("multi-site expense invalid row aborts entire batch (no partial charge)",async()=>{
+  const data={person:"Supervisor",requestId:siteBatchId,items:[siteEntry("CS-1","Travel","5000"),siteEntry("CS-2","Materials","4000")]};
+  for(const [bad,pattern,costs] of [
+    [{...data,items:[data.items[0],{...data.items[1],particular:""}]},/item 2/i,[cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data,items:[data.items[0],{...data.items[1],total:"invalid"}]},/valid amount/i,[cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [data,/not found/i,[cost]],
+    [data,/archived/i,[cost,{...cost,"Cost Sheet ID":"CS-2",Status:"Archived"}]],
+  ]){
+    const f=fixture({costs});await assert.rejects(mutateCosting({action:"addSiteExpenseBatch",data:bad},validation,f.open),pattern);assert.equal(f.batches().length,0);
+  }
+});
+test("multi-site advance attribution is sheet-specific and cannot over-apply across items",async()=>{
+  const advances=[{"Advance ID":"ADV-1","Cost Sheet ID":"CS-1","Advance Amount":1000,Active:"Yes"}];
+  const costs=[cost,{...cost,"Cost Sheet ID":"CS-2"}];
+  const advanceEntry=siteEntry("CS-1","Travel","500",{paymentSource:"Advance",advanceId:"ADV-1",advanceAmount:"500"});
+  const data={person:"Supervisor",requestId:siteBatchId,items:[advanceEntry,siteEntry("CS-2","Parking","200")]};
+  const f=fixture({advances,costs,lines:[]});await mutateCosting({action:"addSiteExpenseBatch",data},validation,f.open);
+  assert.equal(value(appended(f.batches()[0],1)[0],LINE_HEADERS,"Advance Applied Amount"),500);
+  assert.equal(value(appended(f.batches()[0],1)[1],LINE_HEADERS,"Advance ID"),"");
+  for(const items of [[advanceEntry,{...advanceEntry,costSheetId:"CS-2"}],[advanceEntry,{...advanceEntry,advanceAmount:"500",total:"500"},{...advanceEntry,advanceAmount:"1",total:"1"}]]){
+    const invalid=fixture({advances,costs,lines:[]});await assert.rejects(mutateCosting({action:"addSiteExpenseBatch",data:{...data,items}},validation,invalid.open),/Advance does not belong|exceed the balance/i);assert.equal(invalid.batches().length,0);
+  }
+});

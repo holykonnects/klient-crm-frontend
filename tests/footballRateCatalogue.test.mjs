@@ -54,3 +54,15 @@ test('optional catalogue rows can be selected, unknown rate and unit must be pro
   assert.deepEqual(footballRateIssues(selected), ['Turf: enter the unit price.', 'Turf: select the unit.']);
   assert.deepEqual(footballRateIssues([{ ...selected[0], unit: 'SQM', rateOverride: 300 }]), []);
 });
+
+test('natural football items follow source BOQ sequence while optional variants and other sports remain unchanged', async () => {
+  const {orderFootballRateRows} = await import('../src/utils/footballRateCatalogue.js');
+  const row = (code, item, checked = 'No') => ({ Scope: 'Football Field', 'Item Code': code, Item: item, 'Include Default': checked });
+  const track = { Scope: 'Civil', Item: 'Track preparation', 'Include Default': 'Yes' };
+  const original = [row('GP', 'Goal Post'), track, row('F:NG', 'Natural Grass'), row('F:RD', 'Rubbish Disposal', 'Yes'), row('F:EXC', 'Excavation for Drain'), row('F:PEST', 'Pesticide'), row('F:EXC', 'Excavation')];
+  const sorted = orderFootballRateRows(original);
+  assert.deepEqual(sorted.map(x => x.Item), ['Rubbish Disposal', 'Track preparation', 'Excavation', 'Natural Grass', 'Excavation for Drain', 'Goal Post', 'Pesticide']);
+  assert.equal(sorted[0]['Include Default'], 'Yes');
+  assert.equal(sorted[1], track);
+  assert.equal(original[0].Item, 'Goal Post');
+});

@@ -11,6 +11,44 @@ export function footballCatalogueKey(row) {
   return 'football-bd:' + JSON.stringify([clean(row.Category), clean(row['Sub Category']), clean(row['Item Code'])]);
 }
 
+// Natural football BOQ sequence, from the supplied IIT Tirupati quotation (03 Oct 2026).
+// This is presentation order only. A code match here does NOT certify a specification,
+// change unit prices, or enable a default. Unlisted variants follow the reference items.
+const referenceCodeOrder = {
+  'F:RD': 1, 'F:SG': 2, 'F:EXC': 3, 'F:PCC:1:3:6': 4,
+  'F:PVC': 5, 'F:NWG': 6, 'F:AGG': 7, 'F:SGE': 8, 'F:MRE': 9,
+  'F:RS': 10, 'F:CCPT': 11, 'F:NG': 12, 'F:DC:1000X450X75': 18,
+  GP: 19, MGP: 19, 'F:PSS': 20,
+};
+const referenceNames = [
+  ['Surface Preparation', 'Surface Prepration', 'Rubbish Disposal'],
+  ['Subgrade Preparation', 'Subgrade Prepration', 'Sub-grade Preparation'],
+  ['Trenching for Subsoil Drainage System'],
+  ['PCC (1:3:6) (50 mm thick)'],
+  ['PVC Perforated Pipe (6kg/cm2) Dia-100mm (ID)'],
+  ['Non Woven Geotextile (150 GSM)'],
+  ['Filling of aggregate'], ['Good Earth'], ['Manure'], ['River Sand'], ['Cocopeat'],
+  ['Natural Grass (1 mtr X 1 mtr)'], ['Excavation for Drain'], ['PCC for Drain'],
+  ['Brick work for Drain'], ['PCC Coping (50mm thick)'], ['Plaster work for Drain'],
+  ['RCC Drain Cover'], ['Football Goal Post'], ['Automatic Sprinkler System'],
+  ['High Mast Pole'], ['Climbing Mechanism'], ['LED Sports Luminaire'],
+  ['Feeder Pillar Box'], ['High Mast Lighting Distribution Board'],
+  ['2 Core 1.5 Sq mm Cable'], ['GI Plate Earthing'], ['4 Core 70 Sq mm Cable'],
+  ['4 Core 25 Sq mm Cable'], ['Pole Foundation and Erection'],
+];
+const referenceNameOrder = new Map(referenceNames.flatMap((labels, index) => labels.map(label => [normalized(label), index + 1])));
+export function naturalFootballReferenceOrder(row) {
+  const code = clean(row['Item Code']).toUpperCase();
+  // Prefer exact line-item names for separately configured drain variants.
+  return referenceNameOrder.get(normalized(row.Item)) || referenceCodeOrder[code] || Number.MAX_SAFE_INTEGER;
+}
+export function orderFootballRateRows(rows = []) {
+  const football = rows.filter(row => isFootballRateScope(row.Scope))
+    .sort((a, b) => naturalFootballReferenceOrder(a) - naturalFootballReferenceOrder(b));
+  let index = 0;
+  return rows.map(row => isFootballRateScope(row.Scope) ? football[index++] : row);
+}
+
 export function footballCatalogueRates(catalog = {}) {
   const entries = new Map(), ambiguous = new Set();
   for (const [group, items] of Object.entries(catalog.items || {})) {
@@ -58,7 +96,7 @@ export function mergeFootballCatalogueRates(saved = [], catalog = {}) {
     linked.delete(key);
   }
   for (const [key, rows] of linked) for (const row of rows) merged.push({ ...row, __catalogKey: key, __catalogMissing: true, Rate: '' });
-  return merged;
+  return orderFootballRateRows(merged);
 }
 
 export function footballRateIssues(rows = []) {

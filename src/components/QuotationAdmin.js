@@ -7,7 +7,7 @@ import {
 } from '@mui/material';
 import AddCircleOutline from '@mui/icons-material/AddCircleOutline';
 import EditOutlined from '@mui/icons-material/EditOutlined';
-import { mergeFootballCatalogueRates, footballCatalogueKey, isFootballRateScope } from '../utils/footballRateCatalogue';
+import { mergeFootballCatalogueRates, footballCatalogueKey, isFootballRateScope, orderFootballRateRows } from '../utils/footballRateCatalogue';
 
 const API = '/api/quotations';
 const TABLES = [
@@ -79,7 +79,7 @@ export default function QuotationAdmin({ user, onClose }) {
       setData(next); setNeedsRefresh(false);
       if (focusRow) {
         setSearch(''); setRateSection('All'); setScopeFilter('All');
-        const nextRows = table === 'rates' && catalogue ? mergeFootballCatalogueRates(next.rows, catalogue) : next.rows;
+        const nextRows = table === 'rates' ? (catalogue ? mergeFootballCatalogueRates(next.rows, catalogue) : orderFootballRateRows(next.rows)) : next.rows;
         const index = nextRows.findIndex(row => Number(row.__rowNumber) === Number(focusRow));
         setPage(index >= 0 ? Math.floor(index / pageSize) : 0);
         if (index < 0) setError('The save was accepted, but the saved row could not be found after reload. Refresh before adding it again.');
@@ -103,8 +103,8 @@ export default function QuotationAdmin({ user, onClose }) {
     if (table === 'rates') refreshRateCatalog();
   }, [table, refreshRateCatalog]);
 
-  const rateRows = useMemo(() => table === 'rates' && rateCatalog
-    ? mergeFootballCatalogueRates(data.rows, rateCatalog) : data.rows, [table, data.rows, rateCatalog]);
+  const rateRows = useMemo(() => table === 'rates'
+    ? (rateCatalog ? mergeFootballCatalogueRates(data.rows, rateCatalog) : orderFootballRateRows(data.rows)) : data.rows, [table, data.rows, rateCatalog]);
 
   const termsTypes = useMemo(() => data.headers.filter(Boolean), [data.headers]);
   useEffect(() => {

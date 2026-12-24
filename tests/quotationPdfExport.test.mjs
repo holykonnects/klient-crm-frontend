@@ -79,8 +79,8 @@ test("New Template item rows expand for long wrapped descriptions", () => {
   });
   assert.equal(shortHeight, 60);
   assert.ok(longHeight > shortHeight);
-  assert.ok(longHeight <= 380);
-  assert.ok(templateDescriptionLayout({ description: "Long quotation specification ".repeat(40) }).fontSize <= 10);
+  assert.ok(longHeight > 380);
+  assert.equal(templateDescriptionLayout({ description: "Long quotation specification ".repeat(40) }).fontSize, 10);
   assert.equal(templateDescriptionLayout({ description: "Short description" }, 360).fontSize, 10);
   assert.equal(imageHeight, 160);
 });
@@ -90,4 +90,21 @@ test("quotation exports use the requested Indian custom currency format", async 
   assert.equal(QUOTATION_CURRENCY_FORMAT, '[>=10000000]"₹ "##\\,##\\,##\\,##0;[>=100000]"₹ " ##\\,##\\,##0;"₹ "##,##0');
   assert.match(exporter, /pattern: QUOTATION_CURRENCY_FORMAT/);
   assert.match(exporter, /fields: "userEnteredFormat\.numberFormat"/);
+});
+
+test("preview exports use the public signed image endpoint even if app URL is protected", () => {
+  const keys = ["CRM_SESSION_SECRET", "VERCEL_ENV", "VERCEL_URL", "PUBLIC_APP_URL", "QUOTATION_IMAGE_PUBLIC_URL"];
+  const prior = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  try {
+    process.env.CRM_SESSION_SECRET = "quotation-image-test-secret";
+    process.env.VERCEL_ENV = "preview";
+    process.env.VERCEL_URL = "protected-preview.vercel.app";
+    process.env.PUBLIC_APP_URL = "https://protected-preview.vercel.app";
+    delete process.env.QUOTATION_IMAGE_PUBLIC_URL;
+    const formula = templateImageFormula("https://drive.google.com/file/d/15Xvn48C8KN2ImDg-OIEMjt9Xfk-Sbw6b/view");
+    assert.match(formula, /https:\/\/crm\.klientkonnect\.com\/api\/quotation-image/);
+    assert.doesNotMatch(formula, /vercel\.app/);
+  } finally {
+    for (const key of keys) if (prior[key] === undefined) delete process.env[key]; else process.env[key] = prior[key];
+  }
 });

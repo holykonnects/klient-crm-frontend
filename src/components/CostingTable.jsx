@@ -31,8 +31,13 @@ import {
   Drawer,
   Tabs,
   Tab,
+  Collapse,
+  Chip,
+  useMediaQuery,
 } from "@mui/material";
 
+import SharedExpenseForm from "./SharedExpenseForm";
+import MultiSiteExpenseForm from "./MultiSiteExpenseForm";
 import Autocomplete from "@mui/material/Autocomplete";
 import CircularProgress from "@mui/material/CircularProgress";
 
@@ -458,7 +463,7 @@ const LineItemSearchBox = React.memo(function LineItemSearchBox({
   };
 
   return (
-    <>
+    <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: "1 1 100%", sm: "1 0 300px" }, minWidth: 0, maxWidth: "100%" }}>
       <TextField
         size="small"
         label="Search line items"
@@ -471,8 +476,8 @@ const LineItemSearchBox = React.memo(function LineItemSearchBox({
           }
         }}
         sx={{
-          minWidth: { xs: "100%", sm: 220 },
-          maxWidth: { sm: 260 },
+          flex: "1 1 0",
+          minWidth: 0,
           "& .MuiInputBase-input": { fontSize: 12 },
           "& .MuiInputLabel-root": { fontSize: 12 },
         }}
@@ -484,11 +489,11 @@ const LineItemSearchBox = React.memo(function LineItemSearchBox({
         startIcon={<RefreshIcon />}
         onClick={submit}
         disabled={loading || disabled}
-        sx={{ fontFamily: "Montserrat, sans-serif", fontSize: 11, minHeight: 38 }}
+        sx={{ fontFamily: "Montserrat, sans-serif", fontSize: 12, minHeight: 40, flexShrink: 0 }}
       >
         {loading ? "Searching..." : "Search"}
       </Button>
-    </>
+    </Box>
   );
 });
 
@@ -496,6 +501,10 @@ const LineItemSearchBox = React.memo(function LineItemSearchBox({
 
 export default function CostingTable() {
   const { user } = useAuth();
+  const handheld = useMediaQuery("(max-width: 767px)");
+  const sharedExpenseRef = useRef(null);
+  const multiSiteExpenseRef = useRef(null);
+  const [showAdvance, setShowAdvance] = useState(false);
   const loggedInName = user?.username || user?.name || user?.email || "";
   const role = user?.role || "";
   const isAdmin = String(role || "").toLowerCase() === "admin";
@@ -601,6 +610,9 @@ export default function CostingTable() {
       "Expense Date",
       "Entry Timestamp",
       "Entered By",
+      "Expense Paid To",
+      "Shared Expense ID",
+      "Expense Batch ID",
       "Entry Tag",
       "Particular",
       "Details",
@@ -649,6 +661,9 @@ export default function CostingTable() {
       "Payment Status",
       "Voucher/Invoice No",
       "Entered By",
+      "Expense Paid To",
+      "Shared Expense ID",
+      "Expense Batch ID",
     ];
   }, []);
 
@@ -679,6 +694,9 @@ export default function CostingTable() {
       "Payment Status",
       "Particular",
       "Entered By",
+      "Expense Paid To",
+      "Shared Expense ID",
+      "Expense Batch ID",
     ].filter((c) => lineSearchAllColumns.includes(c));
   }, [lineSearchAllColumns]);
 
@@ -906,6 +924,7 @@ export default function CostingTable() {
   const [addExpenseMode, setAddExpenseMode] = useState("existing"); // "existing" | "new"
   const [selectedExistingSheetId, setSelectedExistingSheetId] = useState("");
   const [advanceOptions, setAdvanceOptions] = useState([]);
+  const advanceLoadSeq = useRef(0);
   const [advanceLoading, setAdvanceLoading] = useState(false);
   const [advanceForm, setAdvanceForm] = useState({
     "Advance Date": new Date().toISOString().slice(0, 10),
@@ -928,9 +947,11 @@ export default function CostingTable() {
   const costSheetDetailsCache = useRef({});
 
   async function loadAdvancesForCostSheet(costSheetId) {
+    const seq = ++advanceLoadSeq.current;
     const id = String(costSheetId || "").trim();
+    setAdvanceOptions([]);
     if (!id) {
-      setAdvanceOptions([]);
+      setAdvanceLoading(false);
       return [];
     }
 
@@ -942,14 +963,14 @@ export default function CostingTable() {
       });
       const data = await jsonpGet(`${BACKEND}?${params.toString()}`);
       const rows = Array.isArray(data) ? data : [];
-      setAdvanceOptions(rows);
+      if (seq === advanceLoadSeq.current) setAdvanceOptions(rows);
       return rows;
     } catch (e) {
       console.error("LOAD_ADVANCES_ERROR", e);
-      setAdvanceOptions([]);
+      if (seq === advanceLoadSeq.current) setAdvanceOptions([]);
       return [];
     } finally {
-      setAdvanceLoading(false);
+      if (seq === advanceLoadSeq.current) setAdvanceLoading(false);
     }
   }
 
@@ -1689,6 +1710,9 @@ export default function CostingTable() {
       "Expense Date": item?.["Expense Date"] ?? new Date().toISOString().slice(0, 10),
       "Entered By": loggedInName,
       "Entry Tag": item?.["Entry Tag"] ?? "",
+      "Shared Expense ID": item?.["Shared Expense ID"] ?? "",
+      "Expense Batch ID": item?.["Expense Batch ID"] ?? "",
+      "Expense Paid To": item?.["Expense Paid To"] ?? "",
       Particular: item?.Particular ?? "",
       Details: item?.Details ?? "",
       QTY: item?.["QTY"] ?? "",
@@ -1700,6 +1724,9 @@ export default function CostingTable() {
       "Attachment Link": item?.["Attachment Link"] ?? "",
       "Voucher/Invoice No": item?.["Voucher/Invoice No"] ?? "",
       "Payment Status": item?.["Payment Status"] ?? "",
+      "Payment Source": item?.["Payment Source"] ?? "",
+      "Advance ID": item?.["Advance ID"] ?? "",
+      "Advance Applied Amount": item?.["Advance Applied Amount"] ?? "",
       __useAutoAmount: true,
       __useManualTotal:
         !(safeNum(item?.["QTY"]) > 0 && safeNum(item?.["Rate"]) > 0) &&
@@ -1859,7 +1886,10 @@ export default function CostingTable() {
 
   function openAddExpenseModal() {
     setAddExpenseMode("existing");
+    setShowAdvance(false);
     setSelectedExistingSheetId("");
+    advanceLoadSeq.current++;
+    setAdvanceLoading(false);
     setAdvanceOptions([]);
     setAdvanceForm({
       "Advance Date": new Date().toISOString().slice(0, 10),
@@ -1887,7 +1917,30 @@ export default function CostingTable() {
    * - Existing sheet: addLineItemsBatch (single POST)
    * - New sheet: createCostSheetAndAddLineItems (single POST)
    */
+  async function submitSharedExpense(data) {
+    setLoading(true);
+    try {
+      const result = await apiPost({ action: "addSharedExpense", data });
+      setOpenAddExpense(false);
+      setTimeout(async () => { await refreshAfterMutation(); }, 350);
+      alert(`Shared expense allocated to ${result.count} cost sheets. Reference: ${result.sharedExpenseId}`);
+    } finally { setLoading(false); }
+  }
+
+  async function submitMultiSiteExpense(data) {
+    setLoading(true);
+    try {
+      const result = await apiPost({ action:"addSiteExpenseBatch", data });
+      setOpenAddExpense(false);
+      setTimeout(async()=>{await refreshAfterMutation();},350);
+      alert(`${result.count} expense items recorded across ${result.siteCount} cost sheets. Batch: ${result.expenseBatchId}`);
+    } finally { setLoading(false); }
+  }
+
   async function submitAddExpense() {
+    if (loading) return;
+    if (addExpenseMode === "shared") return sharedExpenseRef.current?.submit();
+    if (addExpenseMode === "multi") return multiSiteExpenseRef.current?.submit();
     await ensureValidationLoaded();
 
     const items = Array.isArray(addExpenseItems) ? addExpenseItems : [];
@@ -2048,6 +2101,9 @@ export default function CostingTable() {
     "Attachment Link",
     "Voucher/Invoice No",
     "Entered By",
+    "Expense Paid To",
+    "Shared Expense ID",
+      "Expense Batch ID",
     "Entry Tag",
     "Details",
   ];
@@ -2221,7 +2277,7 @@ export default function CostingTable() {
         }
         if (openAddExpense) {
           e.preventDefault();
-          setOpenAddExpense(false);
+          if (!loading) setOpenAddExpense(false);
           return;
         }
         if (openCreate) {
@@ -2270,9 +2326,10 @@ export default function CostingTable() {
       }
 
       if (ctrl && shift && key === "a") {
-        if (openAddExpense) {
+        if (openAddExpense && addExpenseMode !== "shared") {
           e.preventDefault();
-          addAnotherExpenseItem();
+          if (addExpenseMode === "multi") multiSiteExpenseRef.current?.addEntry();
+          else addAnotherExpenseItem();
           return;
         }
       }
@@ -2310,13 +2367,47 @@ export default function CostingTable() {
     drawerDraft,
   ]);
 
+  async function refreshCostingPage() {
+    await refreshFast();
+    if (mainTab === "lineSearch") {
+      setLineSearchRows([]);
+      setLineSearchTotalCount(0);
+      setLineSearchServerTotals({ qty: 0, amount: 0, gst: 0, total: 0 });
+      setLineSearchServerGroupedTotals([]);
+      setLineSearchLoaded(false);
+      setLineSearchSubmitted(false);
+    }
+  }
+  function openExtractModal() {
+    setOpenExtract(true);
+    setExtractColsTouched(false);
+  }
+
   /* ===================== Render ===================== */
 
   return (
     <ThemeProvider theme={theme}>
-      <Box sx={{ p: 2 }}>
+      <Box sx={{ p: { xs: 1, sm: 2 }, minWidth: 0 }}>
         {/* ✅ HEADER (Logo Left, Title Right) */}
-        <Box padding={4}>
+        <Box sx={{ p: { xs: 0, sm: 2, md: 4 }, mb: { xs: 1.5, md: 0 } }}>
+          {handheld ? (
+            <Box sx={{ display: "grid", gap: 1, minWidth: 0 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+                <Box component="img" src="/assets/rido-sports-logo.png" alt="Rido Sports" sx={{ width: { xs: 84, sm: 100 }, maxWidth: "25%", objectFit: "contain", flexShrink: 0 }} />
+                <Typography fontWeight={800} sx={{ fontSize: { xs: 18, sm: 22 }, flex: 1, minWidth: 0 }}>Costing</Typography>
+                <IconButton aria-label="Refresh costing" title="Refresh" onClick={refreshCostingPage} disabled={loading} sx={{ width: 44, height: 44, border: "1px solid #d8e2f0", background: "#fff", color: "#1f2a44", borderRadius: 1.5, flexShrink: 0 }}>
+                  {loading ? <CircularProgress size={18} /> : <RefreshIcon fontSize="small" />}
+                </IconButton>
+                <IconButton aria-label="Extract costing data" title="Extract data" onClick={openExtractModal} sx={{ width: 44, height: 44, flexShrink: 0, border: "1px solid #d8e2f0", background: "#fff", color: "#1f2a44", borderRadius: 1.5 }}>
+                  <DownloadIcon fontSize="small" />
+                </IconButton>
+              </Box>
+              <Box sx={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 1 }}>
+                <Button variant="contained" disableElevation startIcon={<AddIcon fontSize="small" />} onClick={openAddExpenseModal} sx={{ bgcolor: "#1f2a44", minHeight: 44, textTransform: "none", whiteSpace: "nowrap", fontSize: 13, fontWeight: 750, px: 0.75, "& .MuiButton-startIcon": { mr: 0.6, ml: 0 } }}>Add Expense</Button>
+                <Button variant="outlined" startIcon={<AddIcon fontSize="small" />} onClick={openCreateModal} sx={{ borderColor: "#a8b9d1", color: "#1f2a44", minHeight: 44, textTransform: "none", whiteSpace: "nowrap", fontSize: 13, fontWeight: 750, px: 0.75, background: "#fff", "& .MuiButton-startIcon": { mr: 0.6, ml: 0 } }}>New Cost Sheet</Button>
+              </Box>
+            </Box>
+          ) : <>
           <Box className="crm-page-header" display="flex" alignItems="center" justifyContent="space-between" mb={2}>
             <img className="crm-primary-logo" src="/assets/rido-sports-logo.png" alt="Rido Sports" />
 
@@ -2344,17 +2435,7 @@ export default function CostingTable() {
             <Button
               variant="outlined"
               startIcon={<RefreshIcon />}
-              onClick={async () => {
-                await refreshFast();
-                if (mainTab === "lineSearch") {
-                  setLineSearchRows([]);
-                  setLineSearchTotalCount(0);
-                  setLineSearchServerTotals({ qty: 0, amount: 0, gst: 0, total: 0 });
-                  setLineSearchServerGroupedTotals([]);
-                  setLineSearchLoaded(false);
-                  setLineSearchSubmitted(false);
-                }
-              }}
+              onClick={refreshCostingPage}
               sx={{ fontFamily: "Montserrat, sans-serif" }}
             >
               Refresh
@@ -2362,10 +2443,7 @@ export default function CostingTable() {
 
             <Button
               variant="outlined"
-              onClick={() => {
-                setOpenExtract(true);
-                setExtractColsTouched(false);
-              }}
+              onClick={openExtractModal}
               sx={{ fontFamily: "Montserrat, sans-serif" }}
             >
               Extract
@@ -2375,7 +2453,7 @@ export default function CostingTable() {
               variant="contained"
               startIcon={<AddIcon />}
               onClick={openAddExpenseModal}
-              sx={{ bgcolor: "#1f2a44", fontFamily: "Montserrat, sans-serif" }}
+              sx={{ bgcolor: "#1f2a44", fontFamily: "Montserrat, sans-serif", order: { xs: -2, md: 0 } }}
             >
               Add Expense
             </Button>
@@ -2384,7 +2462,7 @@ export default function CostingTable() {
               variant="contained"
               startIcon={<AddIcon />}
               onClick={openCreateModal}
-              sx={{ bgcolor: cornflowerBlue, fontFamily: "Montserrat, sans-serif" }}
+              sx={{ bgcolor: cornflowerBlue, fontFamily: "Montserrat, sans-serif", order: { xs: -1, md: 0 } }}
             >
               Add Cost Sheet
             </Button>
@@ -2394,6 +2472,7 @@ export default function CostingTable() {
             Shortcuts: Ctrl+Shift+E (Add Expense) • Ctrl+Shift+C (Create Cost Sheet) • Ctrl+Enter
             (Submit/Save) • Esc (Close)
           </Typography>
+          </>}
         </Box>
 
         <Paper sx={{ mb: 1.5, borderRadius: 2, border: "1px solid #eee" }}>
@@ -2419,16 +2498,16 @@ export default function CostingTable() {
 
         {mainTab === "sheets" ? (
         <Paper sx={{ p: 1.5, borderRadius: 2, border: "1px solid #eee" }}>
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+          <Box sx={{ display: { xs: "grid", sm: "flex" }, gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
             <TextField
               size="small"
-              label="Search"
+              label="Search cost sheets"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              sx={{ minWidth: 240 }}
+              sx={{ gridColumn: { xs: "1 / -1", sm: "auto" }, minWidth: { xs: 0, sm: 240 } }}
             />
 
-            <FormControl size="small" sx={{ minWidth: 180 }}>
+            <FormControl size="small" sx={{ minWidth: { xs: 0, sm: 180 } }}>
               <InputLabel>Status</InputLabel>
               <Select value={statusFilter} label="Status" onChange={(e) => setStatusFilter(e.target.value)}>
                 <MenuItem value="">All</MenuItem>
@@ -2440,7 +2519,7 @@ export default function CostingTable() {
               </Select>
             </FormControl>
 
-            <FormControl size="small" sx={{ minWidth: 220 }}>
+            <FormControl size="small" sx={{ minWidth: { xs: 0, sm: 220 } }}>
               <InputLabel>Linked Entity Type</InputLabel>
               <Select
                 value={entityTypeFilter}
@@ -2456,7 +2535,7 @@ export default function CostingTable() {
               </Select>
             </FormControl>
 
-            <IconButton onClick={openColumns}>
+            <IconButton onClick={openColumns} sx={{ display: { xs: "none", sm: "inline-flex" } }}>
               <ViewColumnIcon />
             </IconButton>
 
@@ -2497,6 +2576,26 @@ export default function CostingTable() {
 
           <Divider sx={{ my: 1 }} />
 
+          {handheld ? (
+            <Box sx={{ display: "grid", gap: 1, minWidth: 0 }}>
+              {visibleCostSheets.map((r, idx) => (
+                <Paper key={r["Cost Sheet ID"] || idx} variant="outlined" sx={{ p: 1.5, borderRadius: 2, minWidth: 0 }}>
+                  <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
+                    <Typography fontWeight={800} sx={{ fontSize: 14, overflowWrap: "anywhere", minWidth: 0 }}>{r["Linked Entity Name"] || r["Client Name"] || "Cost sheet"}</Typography>
+                    <Chip size="small" label={r.Status || "—"} />
+                  </Box>
+                  <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{r["Cost Sheet ID"]} · {r["Linked Entity Type"] || "—"}</Typography>
+                  <Typography variant="body2" sx={{ mt: 0.5, overflowWrap: "anywhere" }}>{r["Client Name"] || "—"} · {r.Owner || "—"}</Typography>
+                  <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 1, gap: 1 }}>
+                    <Box><Typography variant="caption" color="text.secondary">Grand total</Typography><Typography fontWeight={900}>₹ {fmtINR(safeNum(r["Grand Total"]))}</Typography></Box>
+                    <IconButton aria-label="Download cost sheet" disabled={Boolean(downloadingCostSheetId)} onClick={() => downloadActiveCostSheetCsv(r)}><DownloadIcon /></IconButton>
+                  </Box>
+                  <Button variant="outlined" fullWidth onClick={() => openEditModalById(r["Cost Sheet ID"])} sx={{ mt: 1, minHeight: 44, textTransform: "none" }}>Open cost sheet</Button>
+                </Paper>
+              ))}
+              {!visibleCostSheets.length && <Typography variant="body2" color="text.secondary">No cost sheets found.</Typography>}
+            </Box>
+          ) : (
           <TableContainer className="crm-table-shell">
             <Table size="small">
               <TableHead>
@@ -2549,6 +2648,7 @@ export default function CostingTable() {
               </TableBody>
             </Table>
           </TableContainer>
+          )}
         </Paper>
         ) : null}
 
@@ -2557,17 +2657,21 @@ export default function CostingTable() {
             <Box
               sx={{
                 display: "flex",
-                gap: 0.75,
+                gap: 1,
                 flexWrap: "wrap",
                 alignItems: "center",
-                "& .MuiFormControl-root": {
-                  flex: "0 1 auto",
-                },
+                minWidth: 0,
                 "& .MuiInputBase-input, & .MuiSelect-select": {
-                  fontSize: 12,
+                  fontSize: 13,
+                },
+                "& .MuiSelect-select": {
+                  whiteSpace: "normal",
+                  overflowWrap: "anywhere",
+                  textOverflow: "clip",
+                  minHeight: "1.4em",
                 },
                 "& .MuiInputLabel-root": {
-                  fontSize: 12,
+                  fontSize: 13,
                 },
               }}
             >
@@ -2578,13 +2682,16 @@ export default function CostingTable() {
                 onSubmit={runLineItemSearch}
               />
 
-              <FormControl size="small" sx={{ minWidth: 145, maxWidth: 180 }}>
-                <InputLabel>Column</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 185px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-column-label" shrink>Column</InputLabel>
                 <Select
+                  labelId="line-search-column-label"
+                  id="line-search-column"
+                  notched
                   value={lineSearchColumn}
                   label="Column"
                   onChange={(e) => setLineSearchColumn(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="all">All Columns</MenuItem>
                   {lineSearchAllColumns.map((c) => (
@@ -2595,26 +2702,33 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 125, maxWidth: 150 }}>
-                <InputLabel>Match</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 135px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-match-label" shrink>Match</InputLabel>
                 <Select
+                  labelId="line-search-match-label"
+                  id="line-search-match"
+                  notched
                   value={lineSearchMatchMode}
                   label="Match"
                   onChange={(e) => setLineSearchMatchMode(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="contains">Contains</MenuItem>
                   <MenuItem value="exact">Exact</MenuItem>
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 125, maxWidth: 150 }}>
-                <InputLabel>Entity</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 150px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-entity-label" shrink>Entity</InputLabel>
                 <Select
+                  labelId="line-search-entity-label"
+                  id="line-search-entity"
+                  notched
+                  displayEmpty
                   value={lineSearchEntityType}
                   label="Entity"
                   onChange={(e) => setLineSearchEntityType(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="">All</MenuItem>
                   {["Account", "Deal", "Project", "Order"].map((t) => (
@@ -2625,13 +2739,17 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 145, maxWidth: 170 }}>
-                <InputLabel>Payment</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 175px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-payment-label" shrink>Payment</InputLabel>
                 <Select
+                  labelId="line-search-payment-label"
+                  id="line-search-payment"
+                  notched
+                  displayEmpty
                   value={lineSearchPaymentStatus}
                   label="Payment"
                   onChange={(e) => setLineSearchPaymentStatus(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="">All</MenuItem>
                   {(validation.paymentStatus || DEFAULT_PAYMENT_STATUSES).map((s) => (
@@ -2642,13 +2760,17 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 125, maxWidth: 160 }}>
-                <InputLabel>Head</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 190px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-head-label" shrink>Head</InputLabel>
                 <Select
+                  labelId="line-search-head-label"
+                  id="line-search-head"
+                  notched
+                  displayEmpty
                   value={lineSearchHead}
                   label="Head"
                   onChange={(e) => setLineSearchHead(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="">All</MenuItem>
                   {(validation.heads || []).map((h) => (
@@ -2659,13 +2781,16 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 145, maxWidth: 175 }}>
-                <InputLabel>Total By</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 205px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-group-label" shrink>Total By</InputLabel>
                 <Select
+                  labelId="line-search-group-label"
+                  id="line-search-group"
+                  notched
                   value={lineSearchGroupBy}
                   label="Total By"
                   onChange={(e) => setLineSearchGroupBy(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   {lineSearchGroupOptions.map((c) => (
                     <MenuItem key={c} value={c}>
@@ -2675,7 +2800,7 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <IconButton size="small" onClick={openLineSearchColumns} title="Line item columns">
+              <IconButton size="small" onClick={openLineSearchColumns} title="Line item columns" aria-label="Line item columns" sx={{ flexShrink: 0, width: 44, height: 44 }}>
                 <ViewColumnIcon />
               </IconButton>
 
@@ -2770,7 +2895,13 @@ export default function CostingTable() {
                     </Typography>
                   </Box>
 
-                  <TableContainer sx={{ maxHeight: 420 }}>
+                  {handheld ? <Box sx={{ display: "grid", gap: 0.5, p: 1 }}>
+                    {lineSearchGroupedTotals.map((row) => <Box key={row.key} sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 1, alignItems: "center", p: 1, borderBottom: "1px solid #eee" }}>
+                      <Box sx={{ minWidth: 0 }}><Typography fontWeight={700} variant="body2" sx={{ overflowWrap: "anywhere" }}>{row.key}</Typography><Typography variant="caption" color="text.secondary">{row.count} item(s)</Typography></Box>
+                      <Typography fontWeight={800} variant="body2">₹ {fmtINR(row.totalAmount)}</Typography>
+                    </Box>)}
+                    {!lineSearchGroupedTotals.length && <Typography variant="body2" color="text.secondary">{lineSearchLoading ? "Loading line items..." : "No grouped totals found."}</Typography>}
+                  </Box> : <TableContainer sx={{ maxHeight: 420 }}>
                     <Table size="small" stickyHeader>
                       <TableHead>
                         <TableRow>
@@ -2805,7 +2936,7 @@ export default function CostingTable() {
                         ) : null}
                       </TableBody>
                     </Table>
-                  </TableContainer>
+                  </TableContainer>}
                 </Paper>
               </Grid>
 
@@ -2846,7 +2977,16 @@ export default function CostingTable() {
                     </Button>
                   </Box>
 
-                  <TableContainer sx={{ maxHeight: 520 }}>
+                  {handheld ? <Box sx={{ display: "grid", gap: 1, p: 1 }}>
+                    {visibleLineSearchRows.map((row, idx) => <Paper key={row.__lineKey || idx} variant="outlined" sx={{ p: 1.25, minWidth: 0 }}>
+                      <Typography fontWeight={800} sx={{ overflowWrap: "anywhere" }}>{row.Particular || "Expense"}</Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{row["Linked Entity Name"]} · {formatDateCell("Expense Date", row["Expense Date"])}</Typography>
+                      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 1 }}><Typography fontWeight={800}>₹ {fmtINR(safeNum(row["Total Amount"]))}</Typography><Chip size="small" label={row["Payment Status"] || "—"} /></Box>
+                      {row["Expense Paid To"] && <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>Paid to: {row["Expense Paid To"]}</Typography>}
+                      <Button fullWidth variant="outlined" sx={{ mt: 1, minHeight: 44 }} onClick={() => openLineItemFromSearch(row)}>View / edit</Button>
+                    </Paper>)}
+                    {!visibleLineSearchRows.length && <Typography variant="body2" color="text.secondary">{lineSearchLoading ? "Loading…" : "No matching line items."}</Typography>}
+                  </Box> : <TableContainer sx={{ maxHeight: 520 }}>
                     <Table size="small" stickyHeader>
                       <TableHead>
                         <TableRow>
@@ -2899,7 +3039,7 @@ export default function CostingTable() {
                         ) : null}
                       </TableBody>
                     </Table>
-                  </TableContainer>
+                  </TableContainer>}
                 </Paper>
               </Grid>
             </Grid>
@@ -2909,11 +3049,13 @@ export default function CostingTable() {
         {/* ================= EXTRACT MODAL ================= */}
         <Dialog
           open={openExtract}
+          className="crm-costing-modal"
+          fullScreen={handheld}
           onClose={(_, reason) => reason !== "backdropClick" && setOpenExtract(false)}
           maxWidth="sm"
           fullWidth
         >
-          <DialogTitle sx={{ fontWeight: 800 }}>Extract Costing Data</DialogTitle>
+          <DialogTitle sx={{ fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "space-between" }}>Extract Costing Data <IconButton aria-label="Close extract" onClick={() => setOpenExtract(false)}><CloseIcon /></IconButton></DialogTitle>
           <DialogContent dividers>
             <Grid container spacing={1.5} sx={{ mt: 0.5 }}>
               <Grid item xs={12}>
@@ -3248,23 +3390,42 @@ export default function CostingTable() {
         {/* ================= ADD EXPENSE MODAL ================= */}
         <Dialog
           open={openAddExpense}
-          onClose={(_, reason) => reason !== "backdropClick" && setOpenAddExpense(false)}
+          className="crm-costing-modal"
+          onClose={(_, reason) => !loading && reason !== "backdropClick" && setOpenAddExpense(false)}
           maxWidth="md"
           fullWidth
+          fullScreen={handheld}
+          PaperProps={{ sx: { maxWidth: { xs: "100vw", sm: undefined }, overflowX: "hidden" } }}
         >
-          <DialogTitle sx={{ fontWeight: 800 }}>Add Expense</DialogTitle>
-          <DialogContent dividers>
+          <DialogTitle sx={{ fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "space-between", px: { xs: 2, md: 3 } }}>Add Expense <IconButton aria-label="Close Add Expense" onClick={() => setOpenAddExpense(false)} disabled={loading}><CloseIcon /></IconButton></DialogTitle>
+          <DialogContent dividers sx={{ px: { xs: 1.5, md: 3 }, overflowX: "hidden", "& .MuiInputBase-input": { fontSize: { xs: 16, sm: 14 } } }}>
             <Grid container spacing={1.5} sx={{ mt: 0.5 }}>
               <Grid item xs={12} md={6}>
-                <FormControl fullWidth size="small">
-                  <InputLabel>Mode</InputLabel>
-                  <Select label="Mode" value={addExpenseMode} onChange={(e) => setAddExpenseMode(e.target.value)}>
-                    <MenuItem value="existing">Add to Existing Cost Sheet</MenuItem>
-                    <MenuItem value="new">Create New Cost Sheet</MenuItem>
+                <FormControl fullWidth size="small" disabled={loading}>
+                  <InputLabel id="add-expense-mode-label">Mode</InputLabel>
+                  <Select labelId="add-expense-mode-label" label="Mode" value={addExpenseMode} onChange={(e) => {
+                    const mode = e.target.value;
+                    setAddExpenseMode(mode);
+                    setShowAdvance(false);
+                    setAddExpenseItems((items) => items.map((item) => ({ ...item, "Payment Source": item["Payment Source"] === "Advance" ? "Company Paid" : item["Payment Source"], "Advance ID": "", "Advance Applied Amount": "" })));
+                  }}>
+                    <MenuItem value="existing">Single existing cost sheet</MenuItem>
+                    <MenuItem value="multi">Multiple cost sheets</MenuItem>
+                    <MenuItem value="shared">Split one expense</MenuItem>
+                    <MenuItem value="new">Create new cost sheet</MenuItem>
                   </Select>
                 </FormControl>
               </Grid>
 
+              {addExpenseMode === "multi" ? (
+                <Grid item xs={12}>
+                  <MultiSiteExpenseForm ref={multiSiteExpenseRef} options={costSheetOptions} validation={validation} onSave={submitMultiSiteExpense} busy={loading} />
+                </Grid>
+              ) : addExpenseMode === "shared" ? (
+                <Grid item xs={12}>
+                  <SharedExpenseForm ref={sharedExpenseRef} options={costSheetOptions} validation={validation} onSave={submitSharedExpense} busy={loading} />
+                </Grid>
+              ) : <>
               <Grid item xs={12} md={6}>
                 <Paper
                   variant="outlined"
@@ -3290,7 +3451,7 @@ export default function CostingTable() {
                       </span>
                     ) : null}
                   </Typography>
-                  <Typography sx={{ fontSize: 11, opacity: 0.7 }}>
+                  <Typography className="crm-keyboard-shortcuts" sx={{ fontSize: 11, opacity: 0.7 }}>
                     Shortcuts: Ctrl+Enter (Submit) • Ctrl+Shift+A (Add Line Item) • Esc (Close)
                   </Typography>
                 </Paper>
@@ -3308,6 +3469,7 @@ export default function CostingTable() {
                       onChange={(_, picked) => {
                         const id = picked ? String(picked.id) : "";
                         setSelectedExistingSheetId(id);
+                        setAddExpenseItems((items) => items.map((item) => ({ ...item, "Advance ID": "", "Advance Applied Amount": "" })));
                         loadAdvancesForCostSheet(id);
                       }}
                       renderInput={(params) => <TextField {...params} label="Existing Cost Sheet (Search)" />}
@@ -3328,6 +3490,8 @@ export default function CostingTable() {
                         </Button>
                       </Box>
 
+                      <Button variant="text" size="small" onClick={() => setShowAdvance((v) => !v)} aria-expanded={showAdvance} disabled={!selectedExistingSheetId} sx={{ mb: showAdvance ? 1 : 0 }}>{showAdvance ? "Hide advance form" : "Record a new advance"}</Button>
+                      <Collapse in={showAdvance}>
                       <Grid container spacing={1}>
                         <Grid item xs={12} md={2.5}>
                           <TextField
@@ -3391,6 +3555,7 @@ export default function CostingTable() {
                           />
                         </Grid>
                       </Grid>
+                      </Collapse>
                     </Paper>
                   </Grid>
                 </>
@@ -3683,6 +3848,7 @@ export default function CostingTable() {
                             </FormControl>
                           </Grid>
 
+                          {(!handheld || it?.["Payment Source"] === "Advance") && <>
                           <Grid item xs={12} md={5}>
                             <FormControl size="small" fullWidth disabled={it?.["Payment Source"] !== "Advance" || !selectedExistingSheetId}>
                               <InputLabel>Advance Reference</InputLabel>
@@ -3715,6 +3881,7 @@ export default function CostingTable() {
                               disabled={it?.["Payment Source"] !== "Advance"}
                             />
                           </Grid>
+                          </>}
 
                           <Grid item xs={12}>
                             <TextField
@@ -3848,13 +4015,14 @@ export default function CostingTable() {
                   })}
                 </Box>
               </Grid>
+              </>}
             </Grid>
           </DialogContent>
 
-          <DialogActions>
-            <Button onClick={() => setOpenAddExpense(false)}>Cancel</Button>
-            <Button variant="contained" onClick={submitAddExpense} sx={{ bgcolor: cornflowerBlue }} disabled={loading}>
-              {loading ? "Submitting…" : "Submit"}
+          <DialogActions sx={{ px: { xs: 2, md: 3 }, pb: { xs: "max(12px, env(safe-area-inset-bottom))", md: 1 }, gap: 1 }}>
+            <Button onClick={() => setOpenAddExpense(false)} disabled={loading}>Cancel</Button>
+            <Button variant="contained" onClick={submitAddExpense} sx={{ bgcolor: cornflowerBlue, minHeight: 44, flex: { xs: 1, md: "none" } }} disabled={loading}>
+              {loading ? "Submitting…" : addExpenseMode === "shared" ? "Submit allocation" : addExpenseMode === "multi" ? "Submit batch" : "Submit"}
             </Button>
           </DialogActions>
         </Dialog>
@@ -3862,11 +4030,13 @@ export default function CostingTable() {
         {/* ================= CREATE COST SHEET MODAL ================= */}
         <Dialog
           open={openCreate}
+          className="crm-costing-modal"
+          fullScreen={handheld}
           onClose={(_, reason) => reason !== "backdropClick" && setOpenCreate(false)}
           maxWidth="md"
           fullWidth
         >
-          <DialogTitle sx={{ fontWeight: 800 }}>Create Cost Sheet</DialogTitle>
+          <DialogTitle sx={{ fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "space-between" }}>Create Cost Sheet <IconButton aria-label="Close create cost sheet" onClick={() => setOpenCreate(false)}><CloseIcon /></IconButton></DialogTitle>
           <DialogContent dividers>
             <Grid container spacing={1.5} sx={{ mt: 0.5 }}>
               <Grid item xs={12} md={6}>
@@ -4015,12 +4185,14 @@ export default function CostingTable() {
         {/* ================= EDIT COST SHEET (TABLE + RIGHT DRAWER) ================= */}
         <Dialog
           open={openEdit}
+          className="crm-costing-modal"
+          fullScreen={handheld}
           onClose={(_, reason) => reason !== "backdropClick" && setOpenEdit(false)}
           maxWidth="lg"
           fullWidth
         >
           <DialogTitle sx={{ fontWeight: 800 }}>
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.4 }}>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.4, overflowWrap: "anywhere" }}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                 <Typography sx={{ fontWeight: 900 }}>
                   Cost Sheet — {activeSheet?.["Cost Sheet ID"] || ""}
@@ -4054,7 +4226,7 @@ export default function CostingTable() {
                 {"  "} | Project Type: {activeSheet?.["Project Type"] || "—"}
               </Typography>
 
-              <Typography sx={{ fontSize: 11, opacity: 0.7 }}>
+              <Typography className="crm-keyboard-shortcuts" sx={{ fontSize: 11, opacity: 0.7 }}>
                 Shortcuts: Ctrl+Enter (Save) • Ctrl+Shift+Enter (Save & New) • Esc (Close Drawer/Modal)
               </Typography>
             </Box>
@@ -4067,7 +4239,7 @@ export default function CostingTable() {
                 mb: 1.2,
                 borderRadius: 2,
                 border: "1px solid #eee",
-                position: "sticky",
+                position: { xs: "static", md: "sticky" },
                 top: 0,
                 zIndex: 2,
                 background: "#fff",
@@ -4200,7 +4372,18 @@ export default function CostingTable() {
               </Paper>
             ) : (
               <Paper sx={{ borderRadius: 2, border: "1px solid #eee", overflow: "hidden" }}>
-                <TableContainer sx={{ maxHeight: 520 }}>
+                {handheld ? <Box sx={{ display: "grid", gap: 1, p: 1 }}>
+                  {detailsLoading && <Typography variant="body2">Loading line items…</Typography>}
+                  {!detailsLoading && visibleLineItems.map((it, idx) => <Paper key={it.__lineKey || idx} variant="outlined" sx={{ p: 1.25, minWidth: 0 }}>
+                    <Typography fontWeight={800} sx={{ overflowWrap: "anywhere" }}>{it.Particular || it["Head Name"] || "Expense"}</Typography>
+                    <Typography variant="caption" color="text.secondary">{it["Head Name"]} · {formatDateCell("Expense Date", it["Expense Date"])}</Typography>
+                    <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1, mt: 1 }}><Typography fontWeight={800}>₹ {fmtINR(safeNum(it["Total Amount"]))}</Typography><Chip size="small" label={it["Payment Status"] || "—"} /></Box>
+                    {it["Expense Paid To"] && <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>Paid to: {it["Expense Paid To"]}</Typography>}
+                    {(it["Shared Expense ID"] || it["Expense Batch ID"]) && <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{it["Shared Expense ID"] ? "Shared expense" : "Multi-site batch"} · {it["Shared Expense ID"] || it["Expense Batch ID"]}</Typography>}
+                    <Box sx={{ display: "flex", gap: 1, mt: 1 }}><Button variant="outlined" sx={{ flex: 1, minHeight: 44 }} disabled={loading} onClick={() => openDrawerEdit(it)}>Edit</Button><IconButton aria-label="Delete expense" disabled={loading} onClick={() => softDeleteLineItem(it)}><DeleteOutlineIcon sx={{ color: "#c62828" }} /></IconButton></Box>
+                  </Paper>)}
+                  {!detailsLoading && !visibleLineItems.length && <Typography variant="body2">No line items found.</Typography>}
+                </Box> : <TableContainer sx={{ maxHeight: 520 }}>
                   <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow sx={{ background: "#f6f9ff" }}>
@@ -4270,7 +4453,7 @@ export default function CostingTable() {
                       ) : null}
                     </TableBody>
                   </Table>
-                </TableContainer>
+                </TableContainer>}
               </Paper>
             )}
 
@@ -4300,11 +4483,12 @@ export default function CostingTable() {
                 </IconButton>
               </Box>
 
-              <Typography sx={{ fontSize: 11, opacity: 0.75, mb: 1 }}>
+              <Typography className="crm-keyboard-shortcuts" sx={{ fontSize: 11, opacity: 0.75, mb: 1 }}>
                 Shortcuts: Ctrl+Enter (Save) • Ctrl+Shift+Enter (Save & New) • Esc (Close)
               </Typography>
 
               <Divider sx={{ mb: 1.5 }} />
+              {(drawerOriginal?.["Shared Expense ID"] || drawerOriginal?.["Expense Batch ID"]) && <Paper variant="outlined" sx={{ p: 1, mb: 1.5, overflowWrap: "anywhere" }}><Typography fontWeight={700} variant="body2">Expense batch · {drawerOriginal["Expense Paid To"]}</Typography><Typography variant="caption">Editing this item changes only its cost sheet. The batch reference is retained.</Typography></Paper>}
 
               <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
                 <FormControl size="small" fullWidth>

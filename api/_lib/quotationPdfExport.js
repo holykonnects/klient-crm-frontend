@@ -215,9 +215,10 @@ function templateDate(value) {
   return year && month && day ? `${day}/${month}/${year}` : clean(value);
 }
 function publicAppUrl() {
-  const configured = clean(
-    process.env.PUBLIC_APP_URL || (process.env.VERCEL_ENV === "preview" ? process.env.VERCEL_URL : "") || process.env.VERCEL_PROJECT_PRODUCTION_URL || "https://crm.klientkonnect.com",
-  ).replace(/\/+$/g, "");
+  // Google Sheets fetches IMAGE URLs anonymously, so a protected Vercel
+  // preview URL cannot be used here. The signed image endpoint is served by
+  // the stable public CRM domain in both production and preview exports.
+  const configured = clean(process.env.QUOTATION_IMAGE_PUBLIC_URL || "https://crm.klientkonnect.com").replace(/\/+$/g, "");
   return /^https?:\/\//i.test(configured) ? configured : `https://${configured}`;
 }
 function quotationImageProxyUrl(fileId) {

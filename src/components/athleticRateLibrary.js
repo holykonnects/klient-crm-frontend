@@ -1,3 +1,4 @@
+import { footballCatalogueKey } from '../utils/footballRateCatalogue.js';
 const clean = value => String(value ?? '').trim();
 
 const numberValue = value => {
@@ -111,11 +112,12 @@ export function athleticDrainPerimeter(config = {}, presets = []) {
 export const isFootballFieldScope = scope => normalized(scope) === 'footballfield';
 
 export function athleticRateKey(row, index = 0) {
+  if (row.__catalogKey || footballCatalogueKey(row)) return row.__catalogKey || footballCatalogueKey(row);
   return `rate-library:${numberValue(row.__rowNumber) || index + 2}:${normalized(pick(row, ['Item']))}`;
 }
 
 export function athleticRowContext(row, context = {}) {
-  if (isFootballFieldScope(row?.scope || row?.Scope)) return { area: context.footballArea, perimeter: context.footballPerimeter };
+  if (isFootballFieldScope(row?.scope || row?.Scope)) return { area: context.footballArea || 0, perimeter: context.footballPerimeter || 0 };
   if (row?.fieldEventId) return { ...context, area: row.fieldEventArea };
   return context;
 }
@@ -141,8 +143,13 @@ export function athleticOptionalRates(rateLibrary = [], config = {}) {
 }
 
 export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context = {}, catalog = {}) {
+  const seenFootball = new Set();
   return rateLibrary.flatMap((libraryRow, index) => {
     if (!athleticRateApplies(libraryRow, config, index)) return [];
+    if (libraryRow.__catalogKey) {
+      if (seenFootball.has(libraryRow.__catalogKey)) return [];
+      seenFootball.add(libraryRow.__catalogKey);
+    }
     const category = clean(pick(libraryRow, ['Category', 'Court']));
     const subCategory = clean(pick(libraryRow, ['Sub Category', 'SubCategory', 'Sub-Category']));
     const itemCode = clean(pick(libraryRow, ['Item Code', 'Equipment Item Code', 'Catalog Item']));
@@ -171,7 +178,10 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
       category,
       subCategory,
       itemCode,
-      rate: numberValue(pick(libraryRow, ['Rate', 'Unit Price'])),
+      rate: libraryRow.__catalogKey && clean(libraryRow.Rate) === '' ? '' : numberValue(pick(libraryRow, ['Rate', 'Unit Price'])),
+      footballCatalogueItem: Boolean(libraryRow.__catalogKey),
+      footballCatalogueMissing: Boolean(libraryRow.__catalogMissing),
+      footballRateMissing: Boolean(libraryRow.__catalogKey && clean(libraryRow.Rate) === ''),
       rateOverride: '',
       unit: clean(pick(libraryRow, ['Unit'])) || catalogItem?.unit || '',
       desc: clean(pick(libraryRow, ['Description'])) || catalogItem?.desc || libraryItem,
@@ -201,6 +211,9 @@ export function reconcileAthleticRows(existingRows = [], generatedRows = [], exc
       libraryUnit: row.libraryUnit,
       fieldEventArea: row.fieldEventArea,
       fieldEventRateMissing: row.fieldEventRateMissing,
+      footballCatalogueItem: row.footballCatalogueItem,
+      footballCatalogueMissing: row.footballCatalogueMissing,
+      footballRateMissing: row.footballRateMissing,
       qtyDriver: existing.calculationEdited ? existing.qtyDriver : row.qtyDriver,
       factor: existing.calculationEdited ? existing.factor : row.factor,
       imageUrl: existing.imageMappingEdited || existing.imageUrl ? existing.imageUrl : row.imageUrl,

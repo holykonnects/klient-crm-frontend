@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent,
+  Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, FormControl, InputLabel, MenuItem, Paper, Select, Table, TableBody,
   TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField, Typography
 } from '@mui/material';
 import AddCircleOutline from '@mui/icons-material/AddCircleOutline';
 import EditOutlined from '@mui/icons-material/EditOutlined';
+import { mergeFootballCatalogueRates, footballCatalogueKey, isFootballRateScope } from '../utils/footballRateCatalogue';
 
 const API = '/api/quotations';
 const TABLES = [
@@ -24,6 +25,8 @@ async function jsonRequest(url, init) {
 }
 
 const text = value => String(value ?? '');
+
+const defaultChecked = row => ['yes', 'true', '1', 'enabled', 'include'].includes(text(row?.['Include Default']).trim().toLowerCase());
 
 const wideHeader = header => /description|notes|comment|equipment|flooring|source/i.test(header);
 
@@ -62,15 +65,21 @@ export default function QuotationAdmin({ user, onClose }) {
   const [rateSection, setRateSection] = useState('All');
   const [termsType, setTermsType] = useState('Equipment');
   const [rateCatalog, setRateCatalog] = useState(null);
+  const [rateCatalogError, setRateCatalogError] = useState('');
+  const [scopeFilter, setScopeFilter] = useState('All');
+  const [togglingDefault, setTogglingDefault] = useState(false);
+  const [focusSaved, setFocusSaved] = useState(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
 
-  const load = useCallback(async (focusRow = null, pageSize = 20) => {
+  const load = useCallback(async (focusRow = null, pageSize = 20, catalogue = null) => {
     setLoading(true); setError('');
     try {
       const next = await jsonRequest(`${API}?action=getAdminTable&table=${encodeURIComponent(table)}&user=${encodeURIComponent(user?.username || '')}`);
-      setData(next);
+      setData(next); setNeedsRefresh(false);
       if (focusRow) {
-        setSearch(''); setRateSection('All');
-        const index = next.rows.findIndex(row => Number(row.__rowNumber) === Number(focusRow));
+        setSearch(''); setRateSection('All'); setScopeFilter('All');
+        const nextRows = table === 'rates' && catalogue ? mergeFootballCatalogueRates(next.rows, catalogue) : next.rows;
+        const index = nextRows.findIndex(row => Number(row.__rowNumber) === Number(focusRow));
         setPage(index >= 0 ? Math.floor(index / pageSize) : 0);
         if (index < 0) setError('The save was accepted, but the saved row could not be found after reload. Refresh before adding it again.');
       } else setPage(0);
@@ -80,12 +89,21 @@ export default function QuotationAdmin({ user, onClose }) {
 
   useEffect(() => { load(); }, [load]);
 
+  const refreshRateCatalog = useCallback(async () => {
+    setRateCatalogError('');
+    try {
+      const result = await jsonRequest(`${API}?action=getCatalog&type=athletic`);
+      setRateCatalog(result.data || null);
+    } catch (error) {
+      setRateCatalogError('Equipment BD could not be loaded. Refresh the library before selecting football defaults.');
+    }
+  }, []);
   useEffect(() => {
-    if (table !== 'rates') return;
-    jsonRequest(`${API}?action=getCatalog&type=athletic`)
-      .then(result => setRateCatalog(result.data || null))
-      .catch(() => setRateCatalog(null));
-  }, [table]);
+    if (table === 'rates') refreshRateCatalog();
+  }, [table, refreshRateCatalog]);
+
+  const rateRows = useMemo(() => table === 'rates' && rateCatalog
+    ? mergeFootballCatalogueRates(data.rows, rateCatalog) : data.rows, [table, data.rows, rateCatalog]);
 
   const termsTypes = useMemo(() => data.headers.filter(Boolean), [data.headers]);
   useEffect(() => {
@@ -104,12 +122,33 @@ export default function QuotationAdmin({ user, onClose }) {
     const needle = search.trim().toLowerCase();
     let rows = table === 'terms'
       ? data.rows.filter(row => text(row[termsType]).trim())
-      : data.rows;
-    if (table === 'rates' && rateSection !== 'All') rows = rows.filter(row => (text(row['Include Default']).trim().toLowerCase() === 'yes' ? 'Standard' : 'Non-standard') === rateSection);
+      : rateRows;
+    if (table === 'rates' && scopeFilter === 'Football Field') rows = rows.filter(row => isFootballRateScope(row.Scope));
+    if (table === 'rates' && rateSection !== 'All') rows = rows.filter(row => (defaultChecked(row) ? 'Standard' : 'Non-standard') === rateSection);
     if (!needle) return rows;
     return rows.filter(row => displayHeaders.some(header => text(row[header]).toLowerCase().includes(needle)));
-  }, [data.rows, displayHeaders, search, table, termsType, rateSection]);
-  const pageRows = visibleRows.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
+  }, [data.rows, displayHeaders, search, table, termsType, rateSection, rateRows, scopeFilter]);
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(visibleRows.length / rowsPerPage) - 1));
+  const pageRows = visibleRows.slice(currentPage * rowsPerPage, currentPage * rowsPerPage + rowsPerPage);
+
+  const toggleDefault = async (row, checked) => {
+    setTogglingDefault(true); setError(''); setSaveMessage(''); setFocusSaved(false);
+    try {
+      const result = await jsonRequest(API, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'setRateDefault', user: user?.username || '',
+          selection: { rowNumber: row.__rowNumber, catalogKey: footballCatalogueKey(row),
+            item: row.Item, scope: row.Scope, system: row.System, checked } }),
+      });
+      // Keep the current search, page and scope after a tick.
+      setSaveMessage(`${row.Item}: ${checked ? 'included by default' : 'optional'}.`);
+      setSavedRowNumber(result.rowNumber || null);
+      try {
+        setData(await jsonRequest(`${API}?action=getAdminTable&table=rates&user=${encodeURIComponent(user?.username || '')}`));
+      } catch (error) { setNeedsRefresh(true); setError('Default selection saved, but reload failed. Refresh the library before changing another item.'); }
+    } catch (error) { setError(error.message); }
+    finally { setTogglingDefault(false); }
+  };
 
   const save = async () => {
     setSaving(true); setError(''); setSaveMessage('');
@@ -119,9 +158,9 @@ export default function QuotationAdmin({ user, onClose }) {
         body: JSON.stringify({ action: 'saveAdminRow', table, user: user?.username || '', row: editing }),
       });
       setEditing(null);
-      setSavedRowNumber(result.rowNumber || null);
+      setSavedRowNumber(result.rowNumber || null); setFocusSaved(true);
       setSaveMessage(result.rowNumber ? `Saved row ${result.rowNumber}.` : 'Saved.');
-      await load(table === 'rates' ? result.rowNumber : null, rowsPerPage);
+      await load(table === 'rates' ? result.rowNumber : null, rowsPerPage, rateCatalog);
     } catch (err) { setError(err.message); }
     finally { setSaving(false); }
   };
@@ -131,6 +170,7 @@ export default function QuotationAdmin({ user, onClose }) {
     if (header === 'Include Default') return ['Yes', 'No'];
     if (header === 'Scope') return ['Civil', 'Drainage', 'Surface', 'Equipment', 'Installation', 'Field Events', 'Football Field'];
     if (header === 'System') return editing?.Scope === 'Football Field' ? ['ALL'] : ['ALL', ...(rateCatalog?.lists?.['Track Systems'] || [])];
+    if (header === 'Qty Driver' && footballCatalogueKey(editing)) return ['MANUAL'];
     if (header === 'Qty Driver') return ['AREA', 'AREA_X_FACTOR', 'PERIMETER', 'PERIMETER_X_FACTOR', 'MANUAL'];
     if (header === 'Category') return rateCatalog?.categories || [];
     if (header === 'Sub Category') return rateCatalog?.subcategories?.[text(editing?.Category)] || [];
@@ -153,6 +193,9 @@ export default function QuotationAdmin({ user, onClose }) {
   });
 
   const renderEditor = (header) => {
+    const linked = Boolean(footballCatalogueKey(editing));
+    if (linked && ['Category', 'Sub Category', 'Item Code', 'Scope', 'System', 'Rate', 'Description', 'Source/Comment'].includes(header)) return <TextField
+      key={header} disabled label={header} value={text(editing?.[header])} helperText={header === 'Rate' ? 'Maintained in Equipment BD' : undefined} fullWidth />;
     const options = editorOptions(header);
     if (options) return <FormControl key={header} fullWidth>
       <InputLabel>{header}</InputLabel>
@@ -168,11 +211,11 @@ export default function QuotationAdmin({ user, onClose }) {
     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 2 }}>
       <Box><Typography variant="h5" fontWeight={800}>Quotation Administration</Typography>
         <Typography variant="body2" color="text.secondary">Manage the source data used by every quotation type.</Typography></Box>
-      <Button variant="outlined" onClick={onClose}>Back to Builder</Button>
+      <Button variant="outlined" disabled={togglingDefault || saving} onClick={onClose}>Back to Builder</Button>
     </Box>
 
     <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
-      {TABLES.map(item => <Button key={item.key} variant={table === item.key ? 'contained' : 'outlined'} onClick={() => { setTable(item.key); setSearch(''); setRateSection('All'); setSaveMessage(''); setSavedRowNumber(null); }}>{item.label}</Button>)}
+      {TABLES.map(item => <Button key={item.key} variant={table === item.key ? 'contained' : 'outlined'} disabled={saving || togglingDefault} onClick={() => { setTable(item.key); setSearch(''); setRateSection('All'); setScopeFilter('All'); setSaveMessage(''); setSavedRowNumber(null); }}>{item.label}</Button>)}
     </Box>
 
     <Paper sx={{ width: '100%', minWidth: 0, border: '1px solid #dbe3ef', overflow: 'hidden' }}>
@@ -186,25 +229,36 @@ export default function QuotationAdmin({ user, onClose }) {
               {termsTypes.map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}
             </Select>
           </FormControl>}
-          {table === 'rates' && <TextField select size="small" label="Rate section" value={rateSection} sx={{ minWidth: 170 }} onChange={event => { setRateSection(event.target.value); setPage(0); }}>
+          {table === 'rates' && <TextField select size="small" label="Scope" value={scopeFilter} sx={{ minWidth: 150 }} onChange={event => { setScopeFilter(event.target.value); setPage(0); }}>
+            {['All', 'Football Field'].map(scope => <MenuItem key={scope} value={scope}>{scope}</MenuItem>)}
+          </TextField>}
+          {table === 'rates' && <TextField select size="small" label="Rate section"  value={rateSection} sx={{ minWidth: 170 }} onChange={event => { setRateSection(event.target.value); setPage(0); }}>
             {['All', 'Standard', 'Non-standard'].map(section => <MenuItem key={section} value={section}>{section}</MenuItem>)}
           </TextField>}
           <TextField size="small" label="Search" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} />
-          {table === 'rates' && <Button variant="outlined" disabled={loading} onClick={() => load(savedRowNumber, rowsPerPage)}>Refresh</Button>}
-          <Button variant="contained" startIcon={<AddCircleOutline />} disabled={loading} onClick={() => { setError(''); setEditing(Object.fromEntries(editableHeaders.map(header => [header, table === 'rates' ? ({ 'Include Default': rateSection === 'Non-standard' ? 'No' : 'Yes', System: 'ALL', 'Qty Driver': 'MANUAL' }[header] || '') : '']))); }}>Add Row</Button></Box>
+          {table === 'rates' && <Button variant="outlined" disabled={loading || togglingDefault} onClick={() => { load(savedRowNumber, rowsPerPage, rateCatalog); refreshRateCatalog(); }}>Refresh</Button>}
+          <Button variant="contained" startIcon={<AddCircleOutline />} disabled={loading || togglingDefault} onClick={() => { setError(''); setEditing(Object.fromEntries(editableHeaders.map(header => [header, table === 'rates' ? ({ 'Include Default': rateSection === 'Non-standard' ? 'No' : 'Yes', System: 'ALL', 'Qty Driver': 'MANUAL' }[header] || '') : '']))); }}>Add Row</Button></Box>
       </Box>
+      {togglingDefault && <Typography variant="caption" sx={{ display: 'block', mx: 2, mb: 1 }} role="status">Saving selection…</Typography>}
       {saveMessage && <Alert severity="success" sx={{ mx: 2, mb: 2 }}>{saveMessage}</Alert>}
-      {table === 'rates' && <Typography variant="caption" sx={{ display: 'block', mx: 2, mb: 1 }}>Standard = Include Default Yes (automatic when its scope applies). Non-standard = No (select in the quotation).</Typography>}
+      {table === 'rates' && <Typography variant="caption" sx={{ display: 'block', mx: 2, mb: 1 }}>Tick a row to include it by default when its scope applies. Unticked items are optional. Football items are linked directly to Equipment BD.</Typography>}
+      {table === 'rates' && rateCatalogError && <Alert severity="warning" sx={{ mx: 2, mb: 2 }}>{rateCatalogError}</Alert>}
       {error && <Alert severity="error" sx={{ mx: 2, mb: 2 }}>{error}</Alert>}
       {loading ? <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress size={26} /></Box> : <>
         <TableContainer className="quotation-admin-table-scroll" sx={adminTableScrollSx}><Table stickyHeader size="small" sx={{ width: 'max-content', minWidth: '100%', tableLayout: 'auto' }}>
-          <TableHead><TableRow>{displayHeaders.map(header => <TableCell key={header} sx={{ minWidth: wideHeader(header) ? 420 : 140, fontWeight: 800, bgcolor: '#eef4ff' }}>{header}</TableCell>)}<TableCell sx={{ minWidth: 100, bgcolor: '#eef4ff' }} /></TableRow></TableHead>
-          <TableBody>{pageRows.map(row => <TableRow key={row.__rowNumber} hover selected={Number(row.__rowNumber) === savedRowNumber} ref={Number(row.__rowNumber) === savedRowNumber ? element => { if (element) element.scrollIntoView({ block: 'nearest' }); } : undefined}>
-            {displayHeaders.map(header => <TableCell key={header} sx={{ minWidth: wideHeader(header) ? 420 : 140, maxWidth: 720, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.45 }}>{text(row[header])}</TableCell>)}
-            <TableCell sx={{ minWidth: 100 }}><Button size="small" startIcon={<EditOutlined />} onClick={() => { setError(''); setEditing({ ...row }); }}>Edit</Button></TableCell>
+          <TableHead><TableRow>{displayHeaders.map(header => <TableCell key={header} sx={{ minWidth: wideHeader(header) ? 420 : 140, fontWeight: 800, bgcolor: '#eef4ff', ...(table === 'rates' && header === 'Include Default' ? { position: 'sticky', left: 0, zIndex: 5, minWidth: 80 } : {}) }}>{table === 'rates' && header === 'Include Default' ? 'Default' : header}</TableCell>)}<TableCell sx={{ minWidth: 100, bgcolor: '#eef4ff' }} /></TableRow></TableHead>
+          <TableBody>{pageRows.map(row => <TableRow key={row.__rowNumber || row.__catalogKey} hover selected={Number(row.__rowNumber) === savedRowNumber} ref={focusSaved && Number(row.__rowNumber) === savedRowNumber ? el => { if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } : undefined}>
+            {displayHeaders.map(header => <TableCell key={header} sx={{ minWidth: wideHeader(header) ? 420 : 140, maxWidth: 720, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.45, ...(table === 'rates' && header === 'Include Default' ? { position: 'sticky', left: 0, zIndex: 2, minWidth: 80, bgcolor: '#fff' } : {}) }}>{table === 'rates' && header === 'Include Default' ? <Checkbox size="small" checked={defaultChecked(row)}
+              disabled={togglingDefault || saving || needsRefresh || (Boolean(row.__catalogMissing) && !defaultChecked(row))}
+              inputProps={{ 'aria-label': `Include ${row.Item} by default` }}
+              onChange={event => toggleDefault(row, event.target.checked)} />
+              : header === 'Rate' && row.__catalogKey && text(row.Rate) === '' ? 'Price not set'
+              : header === 'Unit' && row.__catalogKey && !text(row.Unit) ? 'Set unit'
+              : text(row[header])}</TableCell>)}
+            <TableCell sx={{ minWidth: 100 }}><Button size="small" disabled={togglingDefault || saving} startIcon={<EditOutlined />} onClick={() => { setError(''); setEditing({ ...row }); }}>Edit</Button></TableCell>
           </TableRow>)}</TableBody>
         </Table></TableContainer>
-        <TablePagination component="div" count={visibleRows.length} page={page} onPageChange={(_, value) => setPage(value)} rowsPerPage={rowsPerPage} onRowsPerPageChange={e => { setRowsPerPage(Number(e.target.value)); setPage(0); }} rowsPerPageOptions={[10, 20, 50]} />
+        <TablePagination component="div" count={visibleRows.length} page={currentPage} onPageChange={(_, value) => setPage(value)} rowsPerPage={rowsPerPage} onRowsPerPageChange={e => { setRowsPerPage(Number(e.target.value)); setPage(0); }} rowsPerPageOptions={[10, 20, 50]} />
       </>}
     </Paper>
 

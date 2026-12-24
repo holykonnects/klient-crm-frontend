@@ -40,6 +40,7 @@ import { athleticTableColumns } from '../utils/athleticTableLayout';
 import './quotation-builder.css';
 import AthleticFieldEventBuilder from './AthleticFieldEventBuilder';
 import { buildFieldEventRows, fieldEventIssues, isFieldEventRate } from './fieldEventPackages';
+import { mergeFootballCatalogueRates, footballRateIssues } from '../utils/footballRateCatalogue';
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { athleticSpecificationDetails } from './athleticSpecificationReference';
 import { itemQuantity, normalizeSets, setQuoteTotals } from './quotationSets';
@@ -451,7 +452,7 @@ export default function QuotationBuilder() {
     [athletic, catalog?.presets]
   );
 
-  const baseRateLibrary = useMemo(() => (catalog?.rateLibrary || []).filter(row => !isFieldEventRate(row)), [catalog?.rateLibrary]);
+  const baseRateLibrary = useMemo(() => mergeFootballCatalogueRates((catalog?.rateLibrary || []).filter(row => !isFieldEventRate(row)), catalog || {}), [catalog]);
   const optionalRates = useMemo(() => athleticOptionalRates(baseRateLibrary, athletic), [baseRateLibrary, athletic]);
   const athleticContext = useMemo(() => ({ area: quotedSurfaceArea, perimeter: effectiveDrainPerimeter, footballArea: athletic.footballArea, footballPerimeter: athletic.footballPerimeter }), [quotedSurfaceArea, effectiveDrainPerimeter, athletic.footballArea, athletic.footballPerimeter]);
   const generatedAthleticDefaults = useMemo(() => [...buildAthleticDefaultRows(
@@ -461,6 +462,7 @@ export default function QuotationBuilder() {
     catalog || {}
   ), ...buildFieldEventRows(athletic.fieldEvents || {}, catalog?.rateLibrary || [], catalog || {})], [athletic, catalog, baseRateLibrary, athleticContext]);
   const eventIssues = quoteType === 'athletic' ? fieldEventIssues(athletic.fieldEvents || {}, athleticRows) : [];
+  const footballIssues = quoteType === 'athletic' ? footballRateIssues(athleticRows) : [];
 
   useEffect(() => {
     if (quoteType !== 'athletic' || !manageAthleticDefaults || !catalog?.rateLibrary) return;
@@ -590,6 +592,9 @@ export default function QuotationBuilder() {
         source: r.source || 'manual',
         fieldEventId: r.fieldEventId,
         fieldEventRateMissing: r.fieldEventRateMissing,
+        footballCatalogueItem: r.footballCatalogueItem,
+        footballCatalogueMissing: r.footballCatalogueMissing,
+        footballRateMissing: r.footballRateMissing,
         libraryKey: r.libraryKey,
         libraryUnit: r.libraryUnit,
         qtyDriver: r.qtyDriver || '',
@@ -745,7 +750,7 @@ export default function QuotationBuilder() {
 
   const exportPdf = async () => {
     if (!canUseQuotation) { alert('You do not have access to Quotation Builder.'); return; }
-    if (eventIssues.length) { alert(eventIssues.join('\n')); return; }
+    if (eventIssues.length || footballIssues.length) { alert([...eventIssues, ...footballIssues].join('\n')); return; }
     if (quoteType === 'project-set' && !quotationSets.some(set => (set.items || []).length)) {
       alert('Add at least one project set before exporting.');
       return;
@@ -1077,7 +1082,7 @@ export default function QuotationBuilder() {
                   ['areaMethod', 'Area Calculation Method', catalog?.lists?.['Area Calculation Methods'] || []],
                   ['civilWorks', 'Civil Base Works', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
                   ['drainageWorks', 'Drainage Works', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
-                  ['footballField', 'Football Field', ['Yes', 'No']],
+                  ['footballField', 'Include Football Field Items', ['Yes', 'No']],
                   ['trackEquipment', 'Track Equipment', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
                   ['installation', 'Installation', catalog?.lists?.Installation || ['Inclusive', 'Extra']],
                 ].map(([key, label, options]) => (
@@ -1090,8 +1095,6 @@ export default function QuotationBuilder() {
                     </FormControl>
                   </Grid>
                 ))}
-                {athletic.footballField === 'Yes' && [['footballArea', 'Football field area (sqm)'], ['footballPerimeter', 'Football field perimeter (m)']].map(([key, label]) =>
-                  <Grid item xs={12} md={6} key={key}><TextField fullWidth type="number" label={label} value={athletic[key] ?? ''} inputProps={{ min: 0, step: 'any' }} helperText="Independent of athletic track dimensions" onChange={e => setAthletic(a => ({ ...a, [key]: e.target.value }))} sx={fieldSx} /></Grid>)}
                 <Grid item xs={12} md={6} sx={{ order: -1 }}>
                   <FormControl fullWidth size="medium" sx={fieldSx}>
                     <InputLabel>Preset / Benchmark</InputLabel>
@@ -1161,8 +1164,9 @@ export default function QuotationBuilder() {
             </Box>
             {quoteType === 'athletic' && athletic.footballField === 'Yes' && !catalogLoading && !catalogError && !baseRateLibrary.some(row => isFootballFieldScope(row.Scope)) &&
               <Alert severity="info" sx={{ mx: 2, mb: 2 }}>No Football Field rates have been configured. Add them in the Athletic Rate Library.</Alert>}
-            {quoteType === 'athletic' && rows.some(row => isFootballFieldScope(row.scope) && !row.qtyEdited && toNumber(row.qty) <= 0) &&
-              <Alert severity="warning" sx={{ mx: 2, mb: 2 }}>Check the football field area, perimeter or quantity for items with zero quantity.</Alert>}
+            {quoteType === 'athletic' && footballIssues.length > 0 && <Alert severity="warning" sx={{ mx: 2, mb: 2 }}>
+              Football items need review before export: {footballIssues.join(' ')}
+            </Alert>}
             {quoteType === 'athletic' && optionalRates.length > 0 && <Box sx={{ px: 2, pb: 2 }}>
               <Autocomplete multiple size="small" options={optionalRates}
                 value={optionalRates.filter(option => (athletic.optionalRateKeys || []).includes(option.key) && !excludedAthleticLibraryKeys.includes(option.key))}

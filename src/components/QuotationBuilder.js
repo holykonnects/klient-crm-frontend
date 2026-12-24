@@ -1010,12 +1010,14 @@ export default function QuotationBuilder() {
           {quoteType === 'standard' && <Paper sx={{ ...panelSx, mb: 2.5 }}>
             <Typography sx={sectionTitleSx}>Pricing Controls</Typography>
             <Grid container spacing={1.5}>
-              <Grid item xs={6} md={12 / 7}>
-                <TextField fullWidth size="small" type="number" label="Freight" value={pricing.freightAmount}
-                  onChange={e => setPricing(p => ({ ...p, freightAmount: e.target.value }))} sx={fieldSx} />
+              <Grid item xs={12} md={6}>
+                <TextField fullWidth size="small" multiline minRows={2} label="Freight — amount or conditions" value={pricing.freightAmount}
+                  placeholder="Example: Transportation to client’s scope, or ₹ 2,500"
+                  helperText="Only a standalone numeric amount is charged." onChange={e => setPricing(p => ({ ...p, freightAmount: e.target.value }))} sx={fieldSx} />
               </Grid>
-              <Grid item xs={6} md={12 / 7}>
-                <TextField fullWidth size="small" type="number" label="Installation" value={pricing.installationAmount}
+              <Grid item xs={12} md={6}>
+                <TextField fullWidth size="small" multiline minRows={2} label="Installation — amount or conditions" value={pricing.installationAmount}
+                  placeholder="Example: Included, or ₹ 2,500" helperText="Only a standalone numeric amount is charged."
                   onChange={e => setPricing(p => ({ ...p, installationAmount: e.target.value }))} sx={fieldSx} />
               </Grid>
               <Grid item xs={6} md={12 / 7}>
@@ -1113,7 +1115,8 @@ export default function QuotationBuilder() {
                   ['validityDays', 'Validity (days)'],
                 ].map(([key, label]) => (
                   <Grid item xs={12} md={6} key={key}>
-                    <TextField fullWidth size="medium" type="number" label={label} value={athletic[key]}
+                    <TextField fullWidth size="medium" type={['freightAmount', 'installationAmount'].includes(key) ? "text" : "number"} label={label} value={athletic[key]}
+                      multiline={['freightAmount', 'installationAmount'].includes(key)} helperText={['freightAmount', 'installationAmount'].includes(key) ? "Enter an amount or written condition; only numeric amounts are charged." : undefined}
                       onChange={e => setAthletic(a => ({ ...a, [key]: e.target.value }))} sx={fieldSx} />
                   </Grid>
                 ))}

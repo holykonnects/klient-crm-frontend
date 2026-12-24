@@ -463,7 +463,7 @@ const LineItemSearchBox = React.memo(function LineItemSearchBox({
   };
 
   return (
-    <>
+    <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: "1 1 100%", sm: "1 0 300px" }, minWidth: 0, maxWidth: "100%" }}>
       <TextField
         size="small"
         label="Search line items"
@@ -476,8 +476,8 @@ const LineItemSearchBox = React.memo(function LineItemSearchBox({
           }
         }}
         sx={{
-          minWidth: { xs: "100%", sm: 220 },
-          maxWidth: { sm: 260 },
+          flex: "1 1 0",
+          minWidth: 0,
           "& .MuiInputBase-input": { fontSize: 12 },
           "& .MuiInputLabel-root": { fontSize: 12 },
         }}
@@ -489,11 +489,11 @@ const LineItemSearchBox = React.memo(function LineItemSearchBox({
         startIcon={<RefreshIcon />}
         onClick={submit}
         disabled={loading || disabled}
-        sx={{ fontFamily: "Montserrat, sans-serif", fontSize: 11, minHeight: 38 }}
+        sx={{ fontFamily: "Montserrat, sans-serif", fontSize: 12, minHeight: 40, flexShrink: 0 }}
       >
         {loading ? "Searching..." : "Search"}
       </Button>
-    </>
+    </Box>
   );
 });
 
@@ -2657,19 +2657,21 @@ export default function CostingTable() {
             <Box
               sx={{
                 display: "flex",
-                gap: 0.75,
+                gap: 1,
                 flexWrap: "wrap",
                 alignItems: "center",
-                "& .MuiFormControl-root": {
-                  flex: { xs: "1 1 130px", sm: "0 1 auto" },
-                  minWidth: { xs: "0 !important" },
-                  maxWidth: { xs: "100% !important" },
-                },
+                minWidth: 0,
                 "& .MuiInputBase-input, & .MuiSelect-select": {
-                  fontSize: 12,
+                  fontSize: 13,
+                },
+                "& .MuiSelect-select": {
+                  whiteSpace: "normal",
+                  overflowWrap: "anywhere",
+                  textOverflow: "clip",
+                  minHeight: "1.4em",
                 },
                 "& .MuiInputLabel-root": {
-                  fontSize: 12,
+                  fontSize: 13,
                 },
               }}
             >
@@ -2680,13 +2682,16 @@ export default function CostingTable() {
                 onSubmit={runLineItemSearch}
               />
 
-              <FormControl size="small" sx={{ minWidth: 145, maxWidth: 180 }}>
-                <InputLabel>Column</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 185px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-column-label" shrink>Column</InputLabel>
                 <Select
+                  labelId="line-search-column-label"
+                  id="line-search-column"
+                  notched
                   value={lineSearchColumn}
                   label="Column"
                   onChange={(e) => setLineSearchColumn(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="all">All Columns</MenuItem>
                   {lineSearchAllColumns.map((c) => (
@@ -2697,26 +2702,33 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 125, maxWidth: 150 }}>
-                <InputLabel>Match</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 135px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-match-label" shrink>Match</InputLabel>
                 <Select
+                  labelId="line-search-match-label"
+                  id="line-search-match"
+                  notched
                   value={lineSearchMatchMode}
                   label="Match"
                   onChange={(e) => setLineSearchMatchMode(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="contains">Contains</MenuItem>
                   <MenuItem value="exact">Exact</MenuItem>
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 125, maxWidth: 150 }}>
-                <InputLabel>Entity</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 150px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-entity-label" shrink>Entity</InputLabel>
                 <Select
+                  labelId="line-search-entity-label"
+                  id="line-search-entity"
+                  notched
+                  displayEmpty
                   value={lineSearchEntityType}
                   label="Entity"
                   onChange={(e) => setLineSearchEntityType(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="">All</MenuItem>
                   {["Account", "Deal", "Project", "Order"].map((t) => (
@@ -2727,13 +2739,17 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 145, maxWidth: 170 }}>
-                <InputLabel>Payment</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 175px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-payment-label" shrink>Payment</InputLabel>
                 <Select
+                  labelId="line-search-payment-label"
+                  id="line-search-payment"
+                  notched
+                  displayEmpty
                   value={lineSearchPaymentStatus}
                   label="Payment"
                   onChange={(e) => setLineSearchPaymentStatus(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="">All</MenuItem>
                   {(validation.paymentStatus || DEFAULT_PAYMENT_STATUSES).map((s) => (
@@ -2744,13 +2760,17 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 125, maxWidth: 160 }}>
-                <InputLabel>Head</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 190px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-head-label" shrink>Head</InputLabel>
                 <Select
+                  labelId="line-search-head-label"
+                  id="line-search-head"
+                  notched
+                  displayEmpty
                   value={lineSearchHead}
                   label="Head"
                   onChange={(e) => setLineSearchHead(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   <MenuItem value="">All</MenuItem>
                   {(validation.heads || []).map((h) => (
@@ -2761,13 +2781,16 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 145, maxWidth: 175 }}>
-                <InputLabel>Total By</InputLabel>
+              <FormControl size="small" sx={{ flex: { xs: "1 1 140px", sm: "1 0 205px" }, minWidth: 0, maxWidth: "100%" }}>
+                <InputLabel id="line-search-group-label" shrink>Total By</InputLabel>
                 <Select
+                  labelId="line-search-group-label"
+                  id="line-search-group"
+                  notched
                   value={lineSearchGroupBy}
                   label="Total By"
                   onChange={(e) => setLineSearchGroupBy(e.target.value)}
-                  MenuProps={{ PaperProps: { sx: { "& .MuiMenuItem-root": { fontSize: 12 } } } }}
+                  MenuProps={{ PaperProps: { sx: { maxWidth: "calc(100vw - 32px)", "& .MuiMenuItem-root": { fontSize: 13, whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
                 >
                   {lineSearchGroupOptions.map((c) => (
                     <MenuItem key={c} value={c}>
@@ -2777,7 +2800,7 @@ export default function CostingTable() {
                 </Select>
               </FormControl>
 
-              <IconButton size="small" onClick={openLineSearchColumns} title="Line item columns">
+              <IconButton size="small" onClick={openLineSearchColumns} title="Line item columns" aria-label="Line item columns" sx={{ flexShrink: 0, width: 44, height: 44 }}>
                 <ViewColumnIcon />
               </IconButton>
 

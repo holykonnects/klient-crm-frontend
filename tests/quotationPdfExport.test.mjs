@@ -33,11 +33,9 @@ test("quotation builder posts PDF exports to the native quotations API", async (
   assert.match(exporter, /const TEMPLATE_SHEET = "New Template"/);
   assert.match(exporter, /dependencies\.copy \|\| copyNewTemplate/);
   assert.match(exporter, /dependencies\.populate \|\| populateNewTemplate/);
-  assert.match(exporter, /exportPrintableTemplatePdf/);
-  assert.match(exporter, /values:batchGet/);
+  assert.match(exporter, /range: "E2:L110"/);
   assert.match(exporter, /templateRange\("E8"\)[\s\S]{0,100}meta\.clientEmail/);
-  assert.match(exporter, /fontFamily:"Arial",fontSize:11/);
-  assert.match(exporter, /horizontalAlignment:"CENTER",verticalAlignment:"MIDDLE"/);
+  assert.match(exporter, /top_margin: "0\.2"/);
   assert.match(exporter, /startIndex: 79 \+ terms\.length, endIndex: 99/);
   assert.match(exporter, /wrapStrategy: "WRAP"/);
   assert.match(exporter, /importFunctionsExternalUrlAccessAllowed: true/);
@@ -79,11 +77,12 @@ test("New Template item rows expand for long wrapped descriptions", () => {
     description: "Short description",
     imageUrl: "https://drive.google.com/file/d/15Xvn48C8KN2ImDg-OIEMjt9Xfk-Sbw6b/view",
   });
-  assert.ok(shortHeight >= 38);
+  assert.equal(shortHeight, 60);
   assert.ok(longHeight > shortHeight);
-  assert.ok(longHeight > 380);
-  assert.equal(templateDescriptionLayout({ description: "Long quotation specification ".repeat(40) }).fontSize, 11);
-  assert.ok(imageHeight > shortHeight);
+  assert.ok(longHeight <= 380);
+  assert.ok(templateDescriptionLayout({ description: "Long quotation specification ".repeat(40) }).fontSize <= 10);
+  assert.equal(templateDescriptionLayout({ description: "Short description" }, 360).fontSize, 10);
+  assert.equal(imageHeight, 160);
 });
 
 test("quotation exports use the requested Indian custom currency format", async () => {

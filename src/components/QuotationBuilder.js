@@ -50,7 +50,7 @@ import { filterQuotationLeads, normalizeQuotationLead, quotationMetaForLead } fr
 import { moveQuotationRow, moveQuotationRowTo, quotationDragScrollDelta } from '../utils/quotationRowOrder';
 import QuotationChargeField from './QuotationChargeField';
 import { quotationChargeAmount, quotationCommercialSummary } from '../utils/quotationCommercials';
-import { applyQuotationCommercialSettings, quotationOutputRows } from '../utils/quotationOutput';
+import { allItemsChargeValue, applyQuotationCommercialPricing, applyQuotationCommercialSettings, quotationOutputRows } from '../utils/quotationOutput';
 import { applyAthleticVolume, athleticCalculationLabel, updateAthleticCalculation } from './athleticRateLibrary';
 import { readQuotationResponse, runQuotationPdfExport, fetchQuotationCatalogue } from '../utils/quotationRequest';
 import { refreshQuotationAuthor } from '../utils/quotationAuthor';
@@ -361,8 +361,9 @@ export default function QuotationBuilder() {
       });
   }, [user?.username]);
 
-  const totals = useMemo(() => calculateItemTotals(rows, pricing), [rows, pricing]);
-  const athleticPricing = useMemo(() => ({
+  const standardPricing = useMemo(() => applyQuotationCommercialPricing(pricing, commercialSettings), [pricing, commercialSettings]);
+  const totals = useMemo(() => calculateItemTotals(rows.filter(row => isExportableQuotationRow(row, quoteType)), standardPricing), [rows, standardPricing, quoteType]);
+  const athleticRawPricing = useMemo(() => ({
     freightAmount: athletic.freightAmount,
     installationAmount: athletic.installationAmount ?? '',
     certificationAmount: athletic.certificationAmount,
@@ -372,7 +373,8 @@ export default function QuotationBuilder() {
     equipmentGstPct: athletic.gstPct,
     freightInstallGstPct: athletic.gstPct,
   }), [athletic]);
-  const athleticTotals = useMemo(() => calculateItemTotals(rows, athleticPricing), [rows, athleticPricing]);
+  const athleticPricing = useMemo(() => applyQuotationCommercialPricing(athleticRawPricing, athleticCommercialSettings), [athleticRawPricing, athleticCommercialSettings]);
+  const athleticTotals = useMemo(() => calculateItemTotals(rows.filter(row => isExportableQuotationRow(row, quoteType)), athleticPricing), [rows, athleticPricing, quoteType]);
   const projectSetTotals = useMemo(() => setQuoteTotals(quotationSets, setGstPct), [quotationSets, setGstPct]);
 
   const subCatsFor = (cat) => sortQuotationOptions(catalog?.subcategories?.[cat] || []);
@@ -568,7 +570,7 @@ export default function QuotationBuilder() {
     quoteId: activeQuoteId || undefined,
     engineVersion: QUOTATION_ENGINE_VERSION,
     meta: { ...meta, termsAndConditions: selectedTerms.filter(term => htmlToPlainText(term)) },
-    pricing: quoteType === 'athletic' ? athleticPricing : pricing,
+    pricing: quoteType === 'athletic' ? athleticPricing : standardPricing,
     athletic: quoteType === 'athletic' ? athletic : undefined,
     setQuotation: quoteType === 'project-set' ? {
       gstPct: toNumber(setGstPct),
@@ -612,7 +614,7 @@ export default function QuotationBuilder() {
         installation: r.installation || ''
       })),
     attach: attachLead ? { leadDisplay: attachLead } : null,
-    builderState: { rows: quoteType === 'athletic' ? athleticRows : standardRows, commercialSettings, athleticCommercialSettings, attachLead, termsByType, excludedAthleticLibraryKeys },
+    builderState: { rawPricing: pricing, rows: quoteType === 'athletic' ? athleticRows : standardRows, commercialSettings, athleticCommercialSettings, attachLead, termsByType, excludedAthleticLibraryKeys },
   });
 
   const persistDrafts = (next) => {
@@ -688,7 +690,7 @@ export default function QuotationBuilder() {
     const draftRows = payload.builderState?.rows?.length ? payload.builderState.rows : [{ ...emptyRow }];
     setQuoteType(draftQuoteType);
     setMeta(current => ({ ...current, ...draftMeta }));
-    setPricing(current => ({ ...current, ...(payload.pricing || {}) }));
+    setPricing(current => ({ ...current, ...(payload.builderState?.rawPricing || payload.pricing || {}) }));
     setAthletic(current => ({ ...current, footballField: 'No', footballArea: '', footballPerimeter: '', optionalRateKeys: [], ...(payload.athletic || {}) }));
     setCommercialSettings(payload.builderState?.commercialSettings || {});
     setAthleticCommercialSettings(payload.builderState?.athleticCommercialSettings || {});
@@ -1010,16 +1012,16 @@ export default function QuotationBuilder() {
           {quoteType === 'standard' && <Paper sx={{ ...panelSx, mb: 2.5 }}>
             <Typography sx={sectionTitleSx}>Pricing Controls</Typography>
             <Grid container spacing={1.5}>
-              <Grid item xs={12} md={6}>
-                <TextField fullWidth size="small" multiline minRows={2} label="Freight — amount or conditions" value={pricing.freightAmount}
+              {commercialSettings.freight?.enabled !== false && commercialSettings.freight?.mode !== 'all' && <Grid item xs={12} md={6}>
+                <TextField fullWidth size="small" multiline minRows={2} label="Additional freight — amount or conditions" value={pricing.freightAmount}
                   placeholder="Example: Transportation to client’s scope, or ₹ 2,500"
                   helperText="Only a standalone numeric amount is charged." onChange={e => setPricing(p => ({ ...p, freightAmount: e.target.value }))} sx={fieldSx} />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <TextField fullWidth size="small" multiline minRows={2} label="Installation — amount or conditions" value={pricing.installationAmount}
+              </Grid>}
+              {commercialSettings.installation?.enabled !== false && commercialSettings.installation?.mode !== 'all' && <Grid item xs={12} md={6}>
+                <TextField fullWidth size="small" multiline minRows={2} label="Additional installation — amount or conditions" value={pricing.installationAmount}
                   placeholder="Example: Included, or ₹ 2,500" helperText="Only a standalone numeric amount is charged."
                   onChange={e => setPricing(p => ({ ...p, installationAmount: e.target.value }))} sx={fieldSx} />
-              </Grid>
+              </Grid>}
               <Grid item xs={6} md={12 / 7}>
                 <TextField fullWidth size="small" type="number" label="Equipment Discount %" value={pricing.equipmentDiscountPct}
                   onChange={e => setPricing(p => ({ ...p, equipmentDiscountPct: e.target.value }))} sx={fieldSx} />
@@ -1113,7 +1115,7 @@ export default function QuotationBuilder() {
                   ['gstPct', 'GST %'], ['discountPct', 'Discount %'],
                   ['freightAmount', 'Freight / Mobilisation'], ['installationAmount', 'Installation Charge'], ['certificationAmount', 'Line Marking / Class II Certification'],
                   ['validityDays', 'Validity (days)'],
-                ].map(([key, label]) => (
+                ].filter(([key]) => !['freightAmount', 'installationAmount'].includes(key) || (athleticCommercialSettings[key.replace('Amount', '')]?.mode !== 'all' && athleticCommercialSettings[key.replace('Amount', '')]?.enabled !== false)).map(([key, label]) => (
                   <Grid item xs={12} md={6} key={key}>
                     <TextField fullWidth size="medium" type={['freightAmount', 'installationAmount'].includes(key) ? "text" : "number"} label={label} value={athletic[key]}
                       multiline={['freightAmount', 'installationAmount'].includes(key)} helperText={['freightAmount', 'installationAmount'].includes(key) ? "Enter an amount or written condition; only numeric amounts are charged." : undefined}
@@ -1190,12 +1192,15 @@ export default function QuotationBuilder() {
                 const setting = activeCommercialSettings[field] || {};
                 const label = field === 'freight' ? 'Freight' : 'Installation';
                 const update = patch => setActiveCommercialSettings(current => ({ ...current, [field]: { ...current[field], ...patch } }));
+                const chargeKey = field + 'Amount';
+                const previousGlobal = quoteType === 'athletic' ? athletic[chargeKey] : pricing[chargeKey];
+                const clearPreviousGlobal = () => quoteType === 'athletic' ? setAthletic(current => ({ ...current, [chargeKey]: '' })) : setPricing(current => ({ ...current, [chargeKey]: '' }));
                 return <Box key={field} sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                   <FormControlLabel label={label} control={<Switch checked={setting.enabled !== false} onChange={event => update({ enabled: event.target.checked })} />} />
                   <TextField select size="small" label={`${label} mode`} value={setting.mode || 'per-item'} disabled={setting.enabled === false} onChange={event => update({ mode: event.target.value })} sx={{ minWidth: 150 }}>
                     <MenuItem value="all">All items</MenuItem><MenuItem value="per-item">Per item</MenuItem>
                   </TextField>
-                  {setting.mode === 'all' && <Box sx={{ minWidth: 180, flex: 1 }}><QuotationChargeField label={`${label} per item`} disabled={setting.enabled === false} value={setting.value ?? 'Included'} onChange={value => update({ value })} sx={fieldSx} /></Box>}
+                  {setting.mode === 'all' && <Box sx={{ minWidth: 180, flex: 1 }}><QuotationChargeField label={`${label} for all items`} allItems disabled={setting.enabled === false} value={allItemsChargeValue(setting, previousGlobal)} onChange={value => { update({ totalValue: value }); clearPreviousGlobal(); }} sx={fieldSx} /></Box>}
                 </Box>;
               })}
             </Box>
@@ -1329,7 +1334,7 @@ export default function QuotationBuilder() {
               meta={meta}
               rows={rows}
               totals={quoteType === 'athletic' ? athleticTotals : totals}
-              pricing={quoteType === 'athletic' ? athleticPricing : pricing}
+              pricing={quoteType === 'athletic' ? athleticPricing : standardPricing}
               terms={selectedTerms}
               termsType={meta.tcType}
               termTypes={tcOptions}

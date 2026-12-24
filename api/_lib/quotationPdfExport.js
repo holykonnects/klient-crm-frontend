@@ -1,14 +1,16 @@
+import fs from "fs";
+import path from "path";
 import { DRIVE_FOLDERS, SHEETS } from "./crmConfig.js";
 import {
-  driveCopyFile, getDriveAuthSubjects, googleFetch, uploadDriveFileDetails,
+  driveCopyFile, driveDownloadFile, getAccessToken, getDriveAuthSubjects, googleFetch, uploadDriveFileDetails,
 } from "./googleSheets.js";
 import { createSignedToken } from "./sessionAuth.js";
 import { QUOTATION_CURRENCY_FORMAT } from "./quotationCurrency.js";
 import { downloadQuotationImage, quotationImageReference } from "./quotationImages.js";
 import { quotationChargeAmount, quotationCommercialLabel, quotationCommercialSummary, quotationPrintableCommercial } from "../../src/utils/quotationCommercials.js";
 import { quotationOutputRows } from "../../src/utils/quotationOutput.js";
+import { quotationGeneratedByEmail } from "../../src/utils/quotationAuthor.js";
 import { quotationSignoffText } from "./quotationSignoff.js";
-import { renderQuotationPrint, printMoney } from "./quotationPrintLayout.js";
 import { createQuotationExportReceipt, readQuotationExportReceipt } from "./quotationExportReceipt.js";
 
 const BLUE = "#163f76";
@@ -40,11 +42,153 @@ function decodeHtml(value) {
 export function quotationLineDescription(item = {}) {
   return plainText(item.descHtml || item.descOverride || item.description || item.desc);
 }
-export async function buildQuotationPdf(payload = {}, { details, download } = {}) {
-  const items = templateItems(payload);
-  const pricing = templatePricing(payload);
-  const calculatedDetails = details || { totals: calculatePrintableTotals(items, pricing) };
-  return renderQuotationPrint({ payload, items, details: calculatedDetails, richCell: templateRichCell, download });
+function driveId(value) {
+  const match = clean(value).match(/[-\w]{25,}/);
+  return match ? match[0] : "";
+}
+async function loadImage(value) {
+  const url = clean(value);
+  if (!url) return null;
+  try {
+    const id = driveId(url);
+    if (id) {
+      for (const subject of getDriveAuthSubjects()) {
+        try { return (await driveDownloadFile(id, { scopes: ["https://www.googleapis.com/auth/drive"], subject })).body; } catch {}
+      }
+      return null;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const response = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    return response.ok ? Buffer.from(await response.arrayBuffer()) : null;
+  } catch { return null; }
+}
+async function loadImages(items) {
+  const urls = [...new Set(items.map((item) => clean(item.imageUrl)).filter(Boolean))];
+  return new Map(await Promise.all(urls.map(async (url) => [url, await loadImage(url)])));
+}
+function collectItems(payload) {
+  if (payload.quoteType === "project-set") {
+    let serial = 0;
+    return (payload.setQuotation?.sets || []).flatMap((set) => (set.items || []).map((item) => ({
+      ...item, serial: ++serial, section: clean(set.title), displayItem: clean(item.item),
+      descOverride: clean(item.description), qty: number(item.qty), rate: number(item.rate),
+    })));
+  }
+  return (payload.items || []).map((item, index) => ({ ...item, serial: index + 1 }));
+}
+
+export async function buildQuotationPdf(payload = {}) {
+  const { default: PDFDocument } = await import("pdfkit");
+  const meta = payload.meta || {};
+  const items = collectItems(payload);
+  if (!items.length) throw new Error("Add at least one complete quotation item before exporting");
+  const images = await loadImages(items);
+  const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 24, autoFirstPage: false, bufferPages: true });
+  const chunks = [];
+  const completed = new Promise((resolve, reject) => {
+    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+  });
+  const left = 24;
+  const columns = [
+    ["S.No", 30], ["Item", 118], ["Image", 62], ["Description", 365],
+    ["Unit", 42], ["Qty", 45], ["Unit Price", 64], ["Amount", 68],
+  ];
+  const tableWidth = columns.reduce((sum, column) => sum + column[1], 0);
+  let y = 0;
+  const cell = (text, x, top, width, height, options = {}) => {
+    doc.save().rect(x, top, width, height).fillAndStroke(options.fill || "#ffffff", BORDER).restore();
+    doc.fillColor(options.color || TEXT).font(options.bold ? "Helvetica-Bold" : "Helvetica").fontSize(options.size || 7.2)
+      .text(clean(text) || "-", x + 4, top + 5, { width: width - 8, height: height - 8, align: options.align || "left", ellipsis: true });
+  };
+  const pageHeader = (continued = false) => {
+    doc.addPage();
+    y = 22;
+    const logo = path.join(process.cwd(), "public", "assets", "rido-sports-logo.png");
+    doc.rect(left, y, tableWidth, 52).stroke(BORDER);
+    if (fs.existsSync(logo)) doc.image(logo, left + 4, y + 5, { fit: [115, 42] });
+    doc.fillColor(TEXT).font("Helvetica-Bold").fontSize(15).text("QUOTATION", left + 145, y + 10, { width: 420, align: "center" });
+    doc.font("Helvetica").fontSize(8).text(clean(meta.quotationTitle || meta.projectName || "Quotation"), left + 145, y + 31, { width: 420, align: "center" });
+    doc.fontSize(7).text(`Quotation No.: ${clean(meta.quotationNo) || "-"}\nDate: ${clean(meta.dateISO) || "-"}\nPrepared By: ${quotationGeneratedByEmail(meta) || "-"}`, left + 590, y + 8, { width: 190, lineGap: 2 });
+    y += 52;
+    if (!continued) {
+      [["Client", meta.clientName, "Project", meta.projectName], ["Client Email ID", meta.clientEmail, "GST Number", meta.clientGstNumber], ["Billing Address", meta.clientBillingAddress, "", ""]].forEach(([a, b, c, d]) => {
+        cell(a, left, y, 90, 30, { fill: LIGHT_BLUE, bold: true }); cell(b, left + 90, y, 305, 30);
+        cell(c, left + 395, y, 90, 30, { fill: LIGHT_BLUE, bold: true }); cell(d, left + 485, y, tableWidth - 485, 30); y += 30;
+      });
+    }
+    let x = left;
+    columns.forEach(([label, width]) => { cell(label, x, y, width, 26, { fill: BLUE, color: "#ffffff", bold: true, align: "center" }); x += width; });
+    y += 26;
+  };
+  pageHeader();
+  let subtotal = 0;
+  let equipmentSubtotal = 0;
+  let nonEquipmentSubtotal = 0;
+  for (const item of items) {
+    const rate = number(item.rateOverride !== undefined ? item.rateOverride : item.rate);
+    const qty = number(item.qty);
+    const amount = qty * rate;
+    subtotal += amount;
+    if (clean(item.itemType).toLowerCase() === "non equipment") nonEquipmentSubtotal += amount;
+    else equipmentSubtotal += amount;
+    const description = quotationLineDescription(item);
+    doc.font("Helvetica").fontSize(7.2);
+    const height = Math.max(58, Math.min(118, doc.heightOfString(description || "-", { width: 228 }) + 12));
+    if (y + height > 545) pageHeader(true);
+    const values = [item.serial, [item.section, item.displayItem || item.libraryItem || item.itemCode, item.category, item.subCategory].filter(Boolean).join("\n"), "", description, item.unit, qty, money(rate), money(amount)];
+    let x = left;
+    columns.forEach(([, width], index) => {
+      cell(values[index], x, y, width, height, { align: index === 0 || index >= 4 ? "center" : "left", bold: index === 7 });
+      if (index === 2 && images.get(clean(item.imageUrl))) {
+        try { doc.image(images.get(clean(item.imageUrl)), x + 4, y + 4, { fit: [width - 8, height - 8], align: "center", valign: "center" }); } catch {}
+      }
+      x += width;
+    });
+    y += height;
+  }
+  const pricing = payload.pricing || {};
+  const equipmentDiscount = equipmentSubtotal * (number(pricing.equipmentDiscountPct) / 100);
+  const nonEquipmentDiscount = nonEquipmentSubtotal * (number(pricing.nonEquipmentDiscountPct) / 100);
+  const discount = equipmentDiscount + nonEquipmentDiscount;
+  const freight = quotationChargeAmount(pricing.freightAmount) + quotationCommercialSummary(items, 'freight').amount;
+  const installation = quotationChargeAmount(pricing.installationAmount) + quotationCommercialSummary(items, 'installation').amount;
+  const equipmentTaxable = Math.max(0, equipmentSubtotal - equipmentDiscount);
+  const nonEquipmentTaxable = Math.max(0, nonEquipmentSubtotal - nonEquipmentDiscount);
+  const taxable = equipmentTaxable + nonEquipmentTaxable;
+  const gst = payload.quoteType === "project-set"
+    ? (subtotal + freight + installation) * (number(payload.setQuotation?.gstPct) / 100)
+    : equipmentTaxable * (number(pricing.equipmentGstPct) / 100)
+    + nonEquipmentTaxable * (number(pricing.nonEquipmentGstPct) / 100)
+    + (freight + installation) * (number(pricing.freightInstallGstPct) / 100);
+  const totals = [["Subtotal", subtotal], ["Discount", -discount], ["Freight", templateCommercials(items, pricing, 'freight').value], ["Installation", templateCommercials(items, pricing, 'installation').value], ["GST", gst], ["Grand Total", Math.ceil(taxable + freight + installation + gst)]];
+  if (y + totals.length * 22 + 55 > 570) pageHeader(true);
+  const totalX = left + tableWidth - 220;
+  totals.forEach(([label, value], index) => {
+    const final = index === totals.length - 1;
+    cell(label, totalX, y, 105, 22, { fill: final ? LIGHT_BLUE : "#ffffff", bold: final });
+    cell(typeof value === 'number' ? money(value) : value, totalX + 105, y, 115, 22, { fill: final ? LIGHT_BLUE : "#ffffff", bold: final, align: "right" }); y += 22;
+  });
+  const terms = (meta.termsAndConditions || []).map(plainText).filter(Boolean);
+  if (terms.length) {
+    if (y + 50 > 570) pageHeader(true);
+    doc.fillColor(BLUE).font("Helvetica-Bold").fontSize(9).text(`Terms & Conditions: ${clean(meta.tcType) || "Selected terms"}`, left, y + 10); y += 28;
+    terms.forEach((term, index) => {
+      const height = Math.max(18, doc.heightOfString(`${index + 1}. ${term}`, { width: tableWidth - 12 }) + 7);
+      if (y + height > 570) pageHeader(true);
+      doc.fillColor(TEXT).font("Helvetica").fontSize(7.5).text(`${index + 1}. ${term}`, left + 6, y + 3, { width: tableWidth - 12 }); y += height;
+    });
+  }
+  const range = doc.bufferedPageRange();
+  for (let index = range.start; index < range.start + range.count; index += 1) {
+    doc.switchToPage(index);
+    doc.fillColor("#64748b").font("Helvetica").fontSize(7).text(`Rido CRM quotation | Page ${index + 1} of ${range.count}`, left, 572, { width: tableWidth, align: "center" });
+  }
+  doc.end();
+  return completed;
 }
 
 export async function buildLegacyQuotationPdfToDrive(payload = {}) {
@@ -86,7 +230,42 @@ function templateImageFormula(value, options = {}) {
   if (!reference) return "";
   const source = reference.fileId ? (options.proxyUrl || quotationImageProxyUrl(reference.fileId)) : reference.url;
   if (!source || /(?:^|\/)drive\.google\.com(?:\/|$)/i.test(source)) return "";
-  return `=IMAGE("${source.replace(/"/g, '""')}",1)`;
+  const size = options.fit;
+  const imageMode = size && size.width > 0 && size.height > 0 ? `4,${size.height},${size.width}` : "1";
+  return `=IMAGE("${source.replace(/"/g, '""')}",${imageMode})`;
+}
+// Image dimensions captured during the existing validation download. PNG/GIF/JPEG
+// and WebP metadata, with the original IMAGE fit mode as a safe fallback.
+export function quotationPhotoDimensions(body) {
+  if (!Buffer.isBuffer(body)) return null;
+  let width, height;
+  if (body.length >= 24 && body.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) {
+    width=body.readUInt32BE(16); height=body.readUInt32BE(20);
+  } else if (body.length >= 10 && /^GIF8[79]a$/.test(body.toString("ascii",0,6))) {
+    width=body.readUInt16LE(6); height=body.readUInt16LE(8);
+  } else if (body.length >= 30 && body.toString("ascii",0,4)==="RIFF" && body.toString("ascii",8,16)==="WEBPVP8X") {
+    width=1+body.readUIntLE(24,3); height=1+body.readUIntLE(27,3);
+  } else if (body.length >= 4 && body[0]===255 && body[1]===216) {
+    let i=2;
+    while (i+4<=body.length) {
+      if (body[i++]!==255) break;
+      while (i<body.length && body[i]===255) i++;
+      const marker=body[i++];
+      if (marker===0xda || marker===0xd9 || i+2>body.length) break;
+      const len=body.readUInt16BE(i);
+      if (len<2 || i+len>body.length) break;
+      if ([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker) && len>=7) {
+        height=body.readUInt16BE(i+3); width=body.readUInt16BE(i+5); break;
+      }
+      i+=len;
+    }
+  }
+  return width>0 && height>0 ? {width,height} : null;
+}
+export function fitTemplatePhoto(size, columnWidth, rowHeight) {
+  if (!size || !Number.isFinite(columnWidth) || !Number.isFinite(rowHeight) || columnWidth<=6 || rowHeight<=4) return null;
+  const scale=Math.min((columnWidth-6)/size.width,(rowHeight-4)/size.height,1);
+  return {width:Math.max(1,Math.floor(size.width*scale)),height:Math.max(1,Math.floor(size.height*scale))};
 }
 function templateItems(payload) {
   if (payload.quoteType !== "project-set") return quotationOutputRows(payload.items || [], payload.pricing);
@@ -111,31 +290,6 @@ function templateCommercials(items, pricing, field) {
   const globalValue = pricing[`${field}Amount`];
   return quotationPrintableCommercial(summary, quotationCommercialLabel(field === 'freight' ? 'Freight' : 'Installation', summary), globalValue);
 }
-function calculatePrintableTotals(items, pricing) {
-  const rate = row => row.rateOverride !== undefined && row.rateOverride !== '' ? number(row.rateOverride) : number(row.rate);
-  const amount = row => number(row.qty) * rate(row);
-  const nonEquipment = items.filter(row => clean(row.itemType).toLowerCase()==='non equipment').reduce((sum,row)=>sum+amount(row),0);
-  const equipment = items.reduce((sum,row)=>sum+amount(row),0)-nonEquipment;
-  const nonDiscount = nonEquipment * templatePercent(pricing.nonEquipmentDiscountPct);
-  const equipmentDiscount = equipment * templatePercent(pricing.equipmentDiscountPct);
-  const nonGst = (nonEquipment-nonDiscount) * templatePercent(pricing.nonEquipmentGstPct);
-  const equipmentGst = (equipment-equipmentDiscount) * templatePercent(pricing.equipmentGstPct);
-  const freight = templateCommercials(items,pricing,'freight'), installation = templateCommercials(items,pricing,'installation');
-  const freightCharge = quotationChargeAmount(pricing.freightAmount)+quotationCommercialSummary(items,'freight').amount;
-  const installCharge = quotationChargeAmount(pricing.installationAmount)+quotationCommercialSummary(items,'installation').amount;
-  const freightGst = (freightCharge+installCharge)*templatePercent(pricing.freightInstallGstPct);
-  const display = value => typeof value==='number' ? printMoney(value) : value;
-  const percent = value => (100*templatePercent(value))+'%';
-  return [['Total Amount (Pre Tax)','',printMoney(nonEquipment+equipment)],
-    [freight.label,'',display(freight.value)],[installation.label,'',display(installation.value)],
-    ['Non Equipment Discount',percent(pricing.nonEquipmentDiscountPct),printMoney(nonDiscount)],
-    ['Equipment Discount',percent(pricing.equipmentDiscountPct),printMoney(equipmentDiscount)],
-    ['GST (Non Equipment)',percent(pricing.nonEquipmentGstPct),printMoney(nonGst)],
-    ['GST (Equipment)',percent(pricing.equipmentGstPct),printMoney(equipmentGst)],
-    ['GST (Freight + Installation)',percent(pricing.freightInstallGstPct),printMoney(freightGst)],
-    ['Grand Total (Round off)','',printMoney(Math.ceil(equipment+nonEquipment-nonDiscount-equipmentDiscount+nonGst+equipmentGst+freightCharge+installCharge+freightGst))]];
-}
-
 function templateRichCell(html, fallback) {
   const source = clean(html) || clean(fallback).replace(/\n/g, "<br>");
   const tokens = source.match(/<[^>]+>|[^<]+/g) || [];
@@ -168,19 +322,43 @@ function templateRichCell(html, fallback) {
   text = text.trim();
   return { userEnteredValue: { stringValue: text }, textFormatRuns: runs.filter((run) => run.startIndex < text.length) };
 }
-export const templatePrintColumnWidths = layout => layout === 'landscape'
-  ? [43,150,125,415,58,72,91,98] : [34,101,83,210,44,55,88,102];
+function templateDescriptionLayout(item = {}, columnWidth) {
+  const text = templateRichCell(
+    item.descHtml,
+    item.descOverride || item.description || item.desc,
+  ).userEnteredValue.stringValue;
+  const imageUrl = clean(item.imageUrl);
+  const imageHeight = /^https?:\/\//i.test(imageUrl) && !/^#(?:REF|VALUE|N\/A|ERROR)!?$/i.test(imageUrl) ? 160 : 60;
+  const maximumHeight = 380;
+  let selected = { fontSize: 5, height: maximumHeight, wrappedLines: 1 };
 
-function templateDescriptionLayout(item = {}, layout='portrait') {
-  const text = templateRichCell(item.descHtml,item.descOverride||item.description||item.desc).userEnteredValue.stringValue;
-  const fontSize=11, columns=templatePrintColumnWidths(layout), charactersPerLine=Math.max(12,Math.floor((columns[3]-16)/7.3));
-  const count = value => clean(value).split('\n').reduce((sum,line)=>sum+Math.max(1,Math.ceil(line.length/charactersPerLine)),0);
-  const wrappedLines=count(text);
-  const itemLines=Math.max(1,Math.ceil(clean(item.displayItem||item.libraryItem||item.itemCode).length/Math.max(8,Math.floor((columns[1]-12)/7))));
-  const imageHeight=quotationImageReference(item.imageUrl)?Math.max(104,Math.min(columns[2]+24,145)):0;
-  return {fontSize,height:Math.min(2000,Math.max(38,imageHeight,Math.ceil(18+Math.max(wrappedLines,itemLines)*17))),wrappedLines};
+  for (const fontSize of [9, 8, 7, 6, 5]) {
+    const charactersPerLine = Math.max(34, Math.floor(34 * (9 / fontSize)));
+    const wrappedLines = text.split("\n").reduce(
+      (count, line) => count + Math.max(1, Math.ceil(line.length / charactersPerLine)),
+      0,
+    ) || 1;
+    const height = Math.ceil(24 + (wrappedLines * fontSize * 1.7));
+    selected = { fontSize, height: Math.min(maximumHeight, Math.max(60, imageHeight, height)), wrappedLines };
+    if (height <= maximumHeight) break;
+  }
+
+  // Preserve exactly the original row height and the template's Montserrat font.
+  // Use actual column width when available, otherwise the historical width estimate.
+  for (const fontSize of [10, 9, 8, 7, 6, 5]) {
+    const chars = Number.isFinite(columnWidth) && columnWidth > 12
+      ? Math.max(1, Math.floor((columnWidth - 12) / (fontSize * 1.7 * .5)))
+      : Math.max(1, Math.floor(34 * 9 / fontSize));
+    const wrappedLines = text.split("\n").reduce((count, line) => count + Math.max(1, Math.ceil(line.length / chars)), 0);
+    if (Math.ceil(24 + wrappedLines * fontSize * 1.7) <= selected.height) {
+      return { ...selected, fontSize, wrappedLines };
+    }
+  }
+  return selected;
 }
-function templateItemRowHeight(item = {},layout='portrait') {return templateDescriptionLayout(item,layout).height;}
+function templateItemRowHeight(item = {}) {
+  return templateDescriptionLayout(item).height;
+}
 async function copyNewTemplate(name) {
   const errors = [];
   for (const subject of getDriveAuthSubjects()) {
@@ -195,11 +373,15 @@ async function copyNewTemplate(name) {
   }
   throw new Error(`Editable New Template copy could not be created: ${errors.at(-1) || "Google Drive access failed"}`);
 }
-async function populateNewTemplate(spreadsheetId, auth, payload) {
-  const metadata = await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title)`, {}, auth);
-  const sheet = (metadata.sheets || []).map((entry) => entry.properties).find((entry) => entry?.title === TEMPLATE_SHEET);
+async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions = [], read = googleFetch) {
+  const geometryQuery = new URLSearchParams({ ranges: templateRange("G18:H18"), includeGridData: "true", fields: "sheets(properties(sheetId,title),data(startColumn,columnMetadata(pixelSize)))" });
+  const metadata = await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?${geometryQuery}`, {}, auth);
+  const template = (metadata.sheets || []).find((entry) => entry.properties?.title === TEMPLATE_SHEET);
+  const sheet = template?.properties;
+  const imageWidth = template?.data?.[0]?.columnMetadata?.[0]?.pixelSize;
+  const descriptionWidth = template?.data?.[0]?.columnMetadata?.[1]?.pixelSize;
   if (!sheet) throw new Error(`${TEMPLATE_SHEET} was not found in the editable quotation copy`);
-  await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+  await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ requests: [{ updateSpreadsheetProperties: {
       properties: { importFunctionsExternalUrlAccessAllowed: true },
@@ -232,7 +414,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload) {
     ["L78", '=SUM(IF(ISNUMBER(L72),L72,0),IF(ISNUMBER(L73),L73,0))*K78'],
     ["L79", '=ROUNDUP(SUM(L76,L77,L71,IF(ISNUMBER(L72),L72,0),IF(ISNUMBER(L73),L73,0),L78)-L74-L75)'],
   ].map(([a1, value]) => ({ range: templateRange(a1), values: [[value ?? ""]] }));
-  const footer = await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(templateRange("E100:L110"))}`, {}, auth);
+  const footer = await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(templateRange("E100:L110"))}`, {}, auth);
   (footer.values || []).forEach((row, rowIndex) => row.forEach((value, columnIndex) => {
     const updated = quotationSignoffText(value, meta);
     if (updated !== String(value ?? "")) data.push({ range: templateRange(`${String.fromCharCode(69 + columnIndex)}${100 + rowIndex}`), values: [[updated]] });
@@ -245,16 +427,16 @@ async function populateNewTemplate(spreadsheetId, auth, payload) {
     const rate = item.rateOverride !== undefined && item.rateOverride !== "" ? number(item.rateOverride) : number(item.rate);
     data.push({ range: templateRange(`B${row}:N${row}`), values: [[
       item.category || "", item.subCategory || "", item.itemCode || "", index + 1,
-      item.displayItem || item.libraryItem || item.itemCode || "", templateImageFormula(item.imageUrl), "",
+      item.displayItem || item.libraryItem || item.itemCode || "", templateImageFormula(item.imageUrl, { fit: fitTemplatePhoto(imageDimensions[index], imageWidth, templateItemRowHeight(item)) }), "",
       item.unit || "", number(item.qty), rate, `=IF(OR(J${row}="",K${row}=""),"",J${row}*K${row})`,
       item.itemType || "Equipment", number(item.rate),
     ]] });
   });
-  await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchClear`, {
+  await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchClear`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ranges: [templateRange("B18:O70"), templateRange("E80:F99")] }),
   }, auth);
-  await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`, {
+  await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ valueInputOption: "USER_ENTERED", data }),
   }, auth);
@@ -262,34 +444,22 @@ async function populateNewTemplate(spreadsheetId, auth, payload) {
     range: { sheetId: sheet.sheetId, dimension: "ROWS", startIndex: ITEMS_START_ROW - 1, endIndex: ITEMS_END_ROW },
     properties: { hiddenByUser: false }, fields: "hiddenByUser",
   } }];
-  // Apply uniform readable type, matching print-width columns and real cell
-  // padding on the editable working copy as well as the generated PDF.
-  templatePrintColumnWidths(meta.layout).forEach((pixelSize,index)=>requests.push({updateDimensionProperties:{
-    range:{sheetId:sheet.sheetId,dimension:"COLUMNS",startIndex:4+index,endIndex:5+index},
-    properties:{pixelSize},fields:"pixelSize",
-  }}));
-  requests.push({repeatCell:{
-    range:{sheetId:sheet.sheetId,startRowIndex:2,endRowIndex:110,startColumnIndex:4,endColumnIndex:12},
-    cell:{userEnteredFormat:{textFormat:{fontFamily:"Arial",fontSize:11},wrapStrategy:"WRAP",verticalAlignment:"TOP",padding:{top:5,bottom:5,left:6,right:6}}},
-    fields:"userEnteredFormat.textFormat.fontFamily,userEnteredFormat.textFormat.fontSize,userEnteredFormat.wrapStrategy,userEnteredFormat.verticalAlignment,userEnteredFormat.padding",
-  }});
-  requests.push({repeatCell:{
-    range:{sheetId:sheet.sheetId,startRowIndex:ITEMS_START_ROW-1,endRowIndex:ITEMS_END_ROW,startColumnIndex:6,endColumnIndex:7},
-    cell:{userEnteredFormat:{horizontalAlignment:"CENTER",verticalAlignment:"MIDDLE",padding:{top:8,bottom:8,left:8,right:8}}},
-    fields:"userEnteredFormat.horizontalAlignment,userEnteredFormat.verticalAlignment,userEnteredFormat.padding",
-  }});
+  requests.push({ repeatCell: {
+    range: { sheetId: sheet.sheetId, startRowIndex: ITEMS_START_ROW - 1, endRowIndex: ITEMS_START_ROW - 1 + items.length, startColumnIndex: 6, endColumnIndex: 7 },
+    cell: { userEnteredFormat: { horizontalAlignment: "CENTER", verticalAlignment: "MIDDLE", padding: { top: 2, bottom: 2, left: 3, right: 3 } } },
+    fields: "userEnteredFormat.horizontalAlignment,userEnteredFormat.verticalAlignment,userEnteredFormat.padding",
+  } });
   [freight, installation].forEach((commercial, index) => {
     const rowIndex = 71 + index;
     requests.push({ repeatCell: {
       range: { sheetId: sheet.sheetId, startRowIndex: rowIndex, endRowIndex: rowIndex + 1, startColumnIndex: 4, endColumnIndex: 12 },
-      cell: { userEnteredFormat: { wrapStrategy: "WRAP", verticalAlignment: "TOP" } },
+      cell: { userEnteredFormat: { wrapStrategy: "WRAP", verticalAlignment: "MIDDLE" } },
       fields: "userEnteredFormat.wrapStrategy,userEnteredFormat.verticalAlignment",
     } });
-    const lines = commercial.label.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 65)), 0);
-    const valueLines = String(commercial.value).split("\n").reduce((sum,line)=>sum+Math.max(1,Math.ceil(line.length/12)),0);
+    const lines = commercial.label.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 80)), 0);
     requests.push({ updateDimensionProperties: {
       range: { sheetId: sheet.sheetId, dimension: "ROWS", startIndex: rowIndex, endIndex: rowIndex + 1 },
-      properties: { pixelSize: Math.max(30,Math.max(lines,valueLines)*17+12) }, fields: "pixelSize",
+      properties: { pixelSize: Math.max(20, lines * 16 + 6) }, fields: "pixelSize",
     } });
   });
   [
@@ -305,18 +475,18 @@ async function populateNewTemplate(spreadsheetId, auth, payload) {
   });
   items.forEach((item, index) => {
     const rowIndex = ITEMS_START_ROW - 1 + index;
-    const descriptionLayout = templateDescriptionLayout(item,meta.layout);
+    const descriptionLayout = templateDescriptionLayout(item, descriptionWidth);
     const descriptionCell = templateRichCell(item.descHtml, item.descOverride || item.description || item.desc, item);
     requests.push({ updateCells: {
       range: { sheetId: sheet.sheetId, startRowIndex: rowIndex, endRowIndex: rowIndex + 1, startColumnIndex: 7, endColumnIndex: 8 },
       rows: [{ values: [{
         ...descriptionCell,
         userEnteredFormat: {
-          wrapStrategy: "WRAP", verticalAlignment: "TOP",
+          wrapStrategy: "WRAP",
           textFormat: { fontSize: descriptionLayout.fontSize },
         },
       }] }],
-      fields: "userEnteredValue,textFormatRuns,userEnteredFormat.wrapStrategy,userEnteredFormat.verticalAlignment,userEnteredFormat.textFormat.fontSize",
+      fields: "userEnteredValue,textFormatRuns,userEnteredFormat.wrapStrategy,userEnteredFormat.textFormat.fontSize",
     } });
     requests.push({ updateDimensionProperties: {
       range: { sheetId: sheet.sheetId, dimension: "ROWS", startIndex: rowIndex, endIndex: rowIndex + 1 },
@@ -345,29 +515,22 @@ async function populateNewTemplate(spreadsheetId, auth, payload) {
     range: { sheetId: sheet.sheetId, dimension: "ROWS", startIndex: 79 + terms.length, endIndex: 99 },
     properties: { hiddenByUser: true }, fields: "hiddenByUser",
   } });
-  await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+  await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests }),
   }, auth);
   return sheet.sheetId;
 }
-async function readQuotationPrintDetails(spreadsheetId,auth, read=googleFetch) {
-  const query=new URLSearchParams({valueRenderOption:"FORMATTED_VALUE"});
-  ["E3:E8","E71:L79","E100:L110"].forEach(range=>query.append("ranges",templateRange(range)));
-  const result=await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${query}`,{},auth);
-  const [heading,totals,footer]=result.valueRanges||[];
-  const details={
-    header:(heading?.values||[]).map(row=>clean(row[0])).filter(Boolean),
-    totals:(totals?.values||[]).map(row=>[clean(row[0]),clean(row[6]),clean(row[7])]),
-    footer:(footer?.values||[]).flatMap(row=>row.map(clean)).filter(Boolean),
-  };
-  if(!details.header.length||details.totals.length!==9||!details.totals.at(-1)?.[2]||details.totals.some(row=>row.some(value=>/^#(?:REF!|ERROR!|VALUE!|N\/A|DIV\/0!)/.test(value)))||!details.footer.length){
-    throw new Error("The prepared quotation template has incomplete commercial or company details. Open the working copy and check before exporting.");
-  }
-  return details;
-}
-async function exportPrintableTemplatePdf(spreadsheetId,sheetId,auth,layout,payload) {
-  const details=await readQuotationPrintDetails(spreadsheetId,auth);
-  return buildQuotationPdf({...payload,meta:{...payload.meta,layout}},{details});
+async function exportNewTemplatePdf(spreadsheetId, sheetId, auth, layout) {
+  const params = new URLSearchParams({
+    format: "pdf", gid: String(sheetId), range: "E2:L110", size: "A4",
+    portrait: layout === "landscape" ? "false" : "true", fitw: "true",
+    sheetnames: "false", printtitle: "false", pagenumbers: "true", gridlines: "false", fzr: "false",
+    top_margin: "0.2", bottom_margin: "0.2", left_margin: "0.2", right_margin: "0.2",
+  });
+  const token = await getAccessToken(auth);
+  const response = await fetch(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?${params}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(`New Template PDF export failed (${response.status}): ${await response.text()}`);
+  return Buffer.from(await response.arrayBuffer());
 }
 
 export async function waitForQuotationImages(spreadsheetId, auth, payload, { read = googleFetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), attempts = 6 } = {}) {
@@ -392,10 +555,12 @@ export async function validateQuotationExportImages(payload, { download = downlo
   templateItems(payload).forEach((item, index) => {
     if (item.imageUrl && !sources.has(item.imageUrl)) sources.set(item.imageUrl, item.displayItem || item.libraryItem || item.itemCode || `item ${index + 1}`);
   });
+  const dimensions = new Map();
   await Promise.all([...sources].map(async ([source, label]) => {
-    try { await download(source); }
+    try { const result = await download(source); dimensions.set(source, quotationPhotoDimensions(result?.body)); }
     catch (error) { throw new Error(`Image for ${label}: ${error.message || 'could not be downloaded'}`); }
   }));
+  return templateItems(payload).map(item => dimensions.get(item.imageUrl) || null);
 }
 
 export async function startQuotationPdfExport(payload = {}, user, dependencies = {}) {
@@ -403,23 +568,23 @@ export async function startQuotationPdfExport(payload = {}, user, dependencies =
   const baseName = safeFileName(meta.quotationTitle || meta.quotationNo || meta.clientName);
   if (templateItems(payload).length > ITEMS_END_ROW - ITEMS_START_ROW + 1) throw new Error("The editable quotation template supports 53 line items. Split the quotation before exporting.");
   if ((meta.termsAndConditions || []).filter(term=>clean(plainText(term))).length > 20) throw new Error("The template supports 20 separate terms. Combine clauses before export.");
-  await (dependencies.validate || validateQuotationExportImages)(payload);
+  const validatedDimensions = await (dependencies.validate || validateQuotationExportImages)(payload);
   const { copy, auth } = await (dependencies.copy || copyNewTemplate)(baseName);
-  const state = { phase: 'copied', fileId: copy.id, auth, baseName,
+  const state = { phase: 'copied', fileId: copy.id, auth, baseName, imageDimensions: Array.isArray(validatedDimensions) ? validatedDimensions : [],
     workingCopyUrl: copy.webViewLink || `https://docs.google.com/spreadsheets/d/${copy.id}/edit` };
   return { ok: true, payload, exportToken: createQuotationExportReceipt(state, payload, user), workingCopyUrl: state.workingCopyUrl };
 }
 
 export async function prepareQuotationPdfExport(payload, token, user, dependencies = {}) {
   const state = readQuotationExportReceipt(token, payload, user, 'copied');
-  const sheetId = await (dependencies.populate || populateNewTemplate)(state.fileId, state.auth, payload);
+  const sheetId = await (dependencies.populate || populateNewTemplate)(state.fileId, state.auth, payload, state.imageDimensions || []);
   return { ok: true, exportToken: createQuotationExportReceipt({ ...state, phase: 'prepared', sheetId }, payload, user), workingCopyUrl: state.workingCopyUrl };
 }
 
 export async function finishQuotationPdfExport(payload, token, user, dependencies = {}) {
   const state = readQuotationExportReceipt(token, payload, user, 'prepared');
   await (dependencies.wait || waitForQuotationImages)(state.fileId, state.auth, payload);
-  const pdf = await (dependencies.render || exportPrintableTemplatePdf)(state.fileId, state.sheetId, state.auth, payload.meta?.layout || 'portrait', payload);
+  const pdf = await (dependencies.render || exportNewTemplatePdf)(state.fileId, state.sheetId, state.auth, payload.meta?.layout || 'portrait');
   const { baseName } = state;
   const fileName = `${baseName}.pdf`;
   const uploaded = await (dependencies.upload || uploadDriveFileDetails)({ name: fileName, label: fileName, type: "application/pdf", base64: pdf.toString("base64") }, DRIVE_FOLDERS.quotationExports, "QUOTATION");
@@ -436,4 +601,4 @@ export async function exportQuotationToDrive(payload = {}) {
   return finishQuotationPdfExport(payload, prepared.exportToken, 'legacy');
 }
 
-export { populateNewTemplate, templateCommercials, templateDescriptionLayout, templateImageFormula, templateItemRowHeight, templateItems, templateRichCell, readQuotationPrintDetails, calculatePrintableTotals };
+export { populateNewTemplate, templateCommercials, templateDescriptionLayout, templateImageFormula, templateItemRowHeight, templateItems, templateRichCell };

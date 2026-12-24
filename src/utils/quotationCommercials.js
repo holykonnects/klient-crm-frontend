@@ -1,9 +1,9 @@
 export function isQuotationChargeAmount(value) {
-  const text = String(value ?? '').trim().replace(/^(?:₹|INR|Rs\.?)\s*/i, '').replace(/,/g, '');
-  return /^\d+(?:\.\d+)?$/.test(text);
+  const text = String(value ?? '').trim().replace(/^Extra:\s*/i, '').replace(/^(?:₹|INR|Rs\.?)\s*/i, '').replace(/,/g, '');
+  return /^\d+(?:\.\d*)?$/.test(text);
 }
 export function quotationChargeAmount(value) {
-  const text = String(value ?? '').trim().replace(/^(?:₹|INR|Rs\.?)\s*/i, '').replace(/,/g, '');
+  const text = String(value ?? '').trim().replace(/^Extra:\s*/i, '').replace(/^(?:₹|INR|Rs\.?)\s*/i, '').replace(/,/g, '');
   return isQuotationChargeAmount(value) ? Number(text) : 0;
 }
 export function quotationCommercialSummary(items = [], field) {

@@ -1,56 +1,74 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { quotationImageBox, quotationPrintColumns, PRINT_MARGIN, renderQuotationPrint } from '../api/_lib/quotationPrintLayout.js';
-import { buildQuotationPdf, templateRichCell, calculatePrintableTotals, templateItems, readQuotationPrintDetails, templateDescriptionLayout, templatePrintColumnWidths } from '../api/_lib/quotationPdfExport.js';
-const logo=fs.readFileSync('public/assets/rido-sports-logo.png');
-const img='https://example.test/mock-post.png';
-const p={quoteType:'standard',meta:{quotationNo:'DEMO-01',quotationTitle:'BASKETBALL COURT - PRINT REVIEW',projectName:'Fictional site',clientName:'Example School',layout:'portrait',dateISO:'2026-12-24',clientBillingAddress:'Fictional billing address',termsAndConditions:['<p><strong>Site access:</strong> Client will arrange access and storage.</p>','Payment after approved milestones.']},pricing:{freightAmount:'INR 2500',equipmentGstPct:18,nonEquipmentGstPct:18,freightInstallGstPct:18},items:[
-  {displayItem:'Basketball post',itemCode:'BP-1',qty:2,unit:'Nos',rate:10000,itemType:'Equipment',description:'Supply and installation of a reviewed basketball assembly. Includes the specified components.',imageUrl:img,freight:'Transportation vehicle shall be provided by the client.'},
-  {displayItem:'Surface installation',qty:420,rate:300,unit:'SQM',itemType:'Non Equipment',descHtml:'<p><strong>Surface specification</strong> — '+('Provide surface preparation, approved material and application in accordance with the project specifications. '.repeat(70))+' FINAL DESCRIPTION MARKER.</p>'}
-]};
-test('A4 columns stay within both margins and photo fit preserves aspect ratio',()=>{
-  for(const [width,landscape] of [[595.28,false],[841.89,true]]){
-    const cols=quotationPrintColumns(width,landscape);
-    assert.equal(cols.length,8);
-    assert.ok(Math.abs(cols.reduce((s,c)=>s+c.width,0)-(width-PRINT_MARGIN*2))<0.001);
-    for(const [w,h] of [[1200,200],[200,1200],[800,800]]){
-      const box=quotationImageBox(w,h,cols[2].width,125,6);
-      assert.ok(Math.abs(box.width/box.height-w/h)<1e-8);
-      assert.ok(box.x>=6-1e-8&&box.y>=6-1e-8);
-      assert.ok(box.x+box.width<=cols[2].width-6+1e-8);
-      assert.ok(box.y+box.height<=125-6+1e-8);
-    }
-  }
-  assert.equal(templateDescriptionLayout({description:'Long description '.repeat(200)}).fontSize,11);
-  assert.ok(templatePrintColumnWidths('landscape')[3]>templatePrintColumnWidths('portrait')[3]);
+import { templateDescriptionLayout, templateCommercials, fitTemplatePhoto, quotationPhotoDimensions, templateImageFormula, populateNewTemplate } from '../api/_lib/quotationPdfExport.js';
+import { allItemsChargeValue, applyQuotationCommercialPricing, applyQuotationCommercialSettings } from '../src/utils/quotationOutput.js';
+import { quotationCommercialSummary, quotationChargeAmount } from '../src/utils/quotationCommercials.js';
+
+test('preserve the original New Template print range, margins, column widths, and no alternate renderer', () => {
+ const source = fs.readFileSync('api/_lib/quotationPdfExport.js','utf8');
+ assert.match(source, /range: "E2:L110", size: "A4"/);
+ assert.match(source, /fitw: "true"/);
+ assert.match(source, /top_margin: "0.2", bottom_margin: "0.2", left_margin: "0.2", right_margin: "0.2"/);
+ assert.match(source, /dependencies\.render \|\| exportNewTemplatePdf/);
+ assert.doesNotMatch(source, /dimension: "COLUMNS"|renderQuotationPrint/);
+ assert.match(source, /horizontalAlignment: "CENTER", verticalAlignment: "MIDDLE", padding: \{ top: 2, bottom: 2, left: 3, right: 3 \}/);
 });
-test('mixed freight numeric charges are taxed exactly once and wording stays on its own line',()=>{
-  const rows=templateItems(p);const totals=calculatePrintableTotals(rows,p.pricing);
-  assert.match(totals[1][0],/Transportation vehicle/);
-  assert.equal(totals[1][2],'INR 2,500.00');
-  assert.equal(totals[8][2],'INR 175,230.00'.replace('175,230','1,75,230'));
+test('larger font fits within the exact original dynamic row heights', () => {
+ const short = { description:'Short description' };
+ const photo = { ...short,imageUrl:'https://example.test/photo.jpg' };
+ assert.equal(templateDescriptionLayout(short,360).height,60);
+ assert.equal(templateDescriptionLayout(photo,360).height,160);
+ assert.equal(templateDescriptionLayout(short,360).fontSize,10);
+ const long = { description:'Long quotation specification '.repeat(40) };
+ assert.equal(templateDescriptionLayout(long,360).height,templateDescriptionLayout(long).height);
+ assert.ok(templateDescriptionLayout(long,360).height<=380);
 });
-test('snapshot preserves actual company details, formatted totals, and the prepared signoff',async()=>{
-  const result=await readQuotationPrintDetails('sheet-id',{},async()=>({valueRanges:[{values:[['COMPANY'],['GST']]},{values:Array.from({length:9},(_,i)=>[i===8?'Grand Total':'Label','','','','','','18%','₹ 1,000'])},{values:[['Existing signature and bank information']]}]}));
-  assert.deepEqual(result.header,['COMPANY','GST']);
-  assert.equal(result.totals.at(-1)[2],'₹ 1,000');
-  assert.deepEqual(result.footer,['Existing signature and bank information']);
-  await assert.rejects(readQuotationPrintDetails('sheet',{},async()=>({valueRanges:[]})),/incomplete/);
-});
-test('portrait and landscape paginate long descriptions and render real image bytes rather than silently dropping',async()=>{
-  for(const layout of ['portrait','landscape']){
-    const payload={...p,meta:{...p.meta,layout}};
-    const pdf=await buildQuotationPdf(payload,{download:async()=>({body:logo,contentType:'image/png'})});
-    assert.equal(pdf.subarray(0,4).toString(),'%PDF');
-    const count=pdf.toString('latin1').match(/\/Type \/Page\b/g)?.length;
-    assert.ok(count>=2);
-  }
-  await assert.rejects(buildQuotationPdf(p,{download:async()=>({body:Buffer.from('bad')})}),/Cannot print photo/);
+test('all-items extra freight is added once, not charged for every row', () => {
+ const original = [{freight:'400'},{freight:'500'},{freight:'600'}];
+ const settings = {freight:{mode:'all',totalValue:'Extra: 2500'}};
+ const pricing = applyQuotationCommercialPricing({freightAmount:'999'},settings);
+ const rows = applyQuotationCommercialSettings(original,settings);
+ assert.equal(quotationChargeAmount(pricing.freightAmount),2500);
+ assert.equal(quotationCommercialSummary(rows,'freight').amount,0);
+ assert.equal(templateCommercials(rows,pricing,'freight').value,2500);
+ assert.equal(templateCommercials([...rows, ...applyQuotationCommercialSettings([{}],settings)],pricing,'freight').value,2500);
+ for (const term of ['Included','Excluded','Freight at actuals']) {
+   const s={freight:{mode:'all',totalValue:term}};
+   assert.equal(templateCommercials(applyQuotationCommercialSettings(original,s),applyQuotationCommercialPricing({freightAmount:'999'},s),'freight').value,term);
+ }
+ assert.equal(templateCommercials(original,{},'freight').value,1500);
+ assert.equal(allItemsChargeValue({mode:'all',value:'Included'},'1250'),'1250');
+ assert.equal(quotationChargeAmount('Extra: 1250.50'),1250.5);
+ assert.equal(quotationChargeAmount('Extra: freight at actuals 1250'),0);
 });
 
-test('a short quotation produces one page, not a separate blank footer page',async()=>{
-  const payload={...p,meta:{...p.meta,termsAndConditions:[],clientBillingAddress:'',layout:'portrait'},items:[{displayItem:'Goal post',qty:1,rate:1000,unit:'Nos',description:'Standard item.'}]};
-  const pdf=await buildQuotationPdf(payload);
-  assert.equal((pdf.toString('latin1').match(/\/Type \/Page\b/g)||[]).length,1);
+test('images preserve aspect and fit inside unchanged original cell bounds',()=>{
+ const logo=fs.readFileSync('public/assets/rido-sports-logo.png');
+ const dimensions=quotationPhotoDimensions(logo);
+ assert.ok(dimensions.width>0 && dimensions.height>0);
+ for (const image of [{width:1200,height:300},{width:300,height:1200},{width:80,height:80}]) {
+  const fit=fitTemplatePhoto(image, 140, 160);
+  assert.ok(fit.width<=134 && fit.height<=156);
+  assert.ok(Math.abs(fit.height-fit.width*image.height/image.width)<=4);
+  assert.match(templateImageFormula('https://example.test/photo.png',{fit}),new RegExp(',4,'+fit.height+','+fit.width+'\\)$'));
+ }
+});
+test('actual template population keeps original geometry and writes a single numeric freight amount',async()=>{
+ const calls=[];
+ const read=async (url,options)=>{
+  if (options?.body) calls.push(JSON.parse(options.body));
+  if (url.includes('includeGridData')) return {sheets:[{properties:{sheetId:580725596,title:'New Template'},data:[{columnMetadata:[{pixelSize:140},{pixelSize:360}]}]}]};
+  if (url.includes('/values/')) return {values:[]};
+  return {};
+ };
+ const payload={meta:{layout:'portrait',quotationTitle:'Example'},pricing:{freightAmount:'Extra: 2500'},items:[{itemCode:'EXAMPLE',qty:1,rate:100,description:'Short description',imageUrl:'https://example.test/photo.png'}]};
+ await populateNewTemplate('example',{},payload,[{width:1200,height:300}],read);
+ const values=calls.find(call=>call.valueInputOption==='USER_ENTERED').data;
+ assert.equal(values.find(row=>row.range.endsWith('!L72')).values[0][0],2500);
+ assert.match(values.find(row=>row.range.endsWith('!B18:N18')).values[0][5],/,4,33,134\)$/);
+ const ops=calls.flatMap(call=>call.requests||[]);
+ assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
+ const row18=ops.find(op=>op.updateDimensionProperties?.range.startIndex===17&&op.updateDimensionProperties?.range.endIndex===18&&op.updateDimensionProperties.fields==='pixelSize');
+ assert.equal(row18.updateDimensionProperties.properties.pixelSize,160);
 });

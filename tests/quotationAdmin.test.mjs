@@ -121,3 +121,63 @@ test("admin retries another configured editor, reports denied identities, and ne
     else process.env.GOOGLE_DRIVE_DELEGATED_USER_EMAIL = originalDriveSubject;
   }
 });
+
+test("saved Football Field standard and optional rows read back into the athletic catalogue", async () => {
+  const originalFetch = globalThis.fetch;
+  const oldEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
+  const oldKey = process.env.GOOGLE_PRIVATE_KEY;
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL = "test@example.com";
+  process.env.GOOGLE_PRIVATE_KEY = privateKey.export({ type: "pkcs8", format: "pem" });
+  const rateValues = [[], ["Include Default", "Scope", "System", "Item", "Unit", "Qty Driver", "Rate"]];
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input);
+    if (url.hostname === "oauth2.googleapis.com") return json({ access_token: "mock", expires_in: 3600 });
+    const id = url.pathname.match(/\/spreadsheets\/([^/]+)/)?.[1];
+    const titles = id === SHEETS.validation.spreadsheetId ? ["CRM Login"] : id === SHEETS.quotations.athleticSpreadsheetId ? ["Rate Library", "Presets", "Lists"] : ["Equipment BD", "tc"];
+    if (!url.pathname.includes("/values/")) return json({ sheets: titles.map(title => ({ properties: { title } })) });
+    const path = decodeURIComponent(url.pathname);
+    if (path.includes("'CRM Login'")) return json({ values: [["Login Username", "Role"], ["admin", "Admin"]] });
+    if (path.includes("'Rate Library'")) {
+      if (init.method === "POST") {
+        rateValues.push(JSON.parse(init.body).values[0]);
+        return json({ updates: { updatedRange: `'Rate Library'!A${rateValues.length}:G${rateValues.length}` } });
+      }
+      if (init.method === "PUT") {
+        const n = Number(path.match(/!A(\d+):G\d+/)?.[1]);
+        rateValues[n - 1] = JSON.parse(init.body).values[0];
+        return json({ updatedRows: 1 });
+      }
+      return json({ values: rateValues });
+    }
+    if (path.includes("'Presets'")) return json({ values: [["Preset"], ["Track"]] });
+    if (path.includes("'Lists'")) return json({ values: [["Track Systems"], ["Full PUR System"]] });
+    if (path.includes("'Equipment BD'")) return json({ values: [["Court", "SubCategory", "Item"]] });
+    return json({ values: [["Athletic"], ["Terms"]] });
+  };
+  const request = async req => {
+    let status, data;
+    await quotationHandler(req, { status(code) { status = code; return this; }, json(body) { data = body; return this; } });
+    return { status, data };
+  };
+  const save = row => request({ method: "POST", body: { action: "saveAdminRow", table: "rates", user: "admin", row } });
+  try {
+    const standard = { "Include Default": "Yes", Scope: "Football Field", System: "ALL", Item: "Turf", Unit: "SQM", "Qty Driver": "AREA", Rate: 100 };
+    const optional = { ...standard, "Include Default": "No", Item: "Fence", Unit: "RMT", "Qty Driver": "PERIMETER", Rate: 200 };
+    assert.equal((await save(standard)).data.rowNumber, 3);
+    assert.equal((await save(optional)).data.rowNumber, 4);
+    assert.equal((await save({ ...standard, __rowNumber: 3, Rate: 120 })).data.created, false);
+    const admin = await request({ method: "GET", query: { action: "getAdminTable", table: "rates", user: "admin" } });
+    assert.deepEqual(admin.data.rows.map(row => [row.__rowNumber, row.Item, row.Rate]), [[3, "Turf", 120], [4, "Fence", 200]]);
+    const catalog = await request({ method: "GET", query: { action: "getCatalog", type: "athletic" } });
+    assert.deepEqual(catalog.data.data.rateLibrary, admin.data.rows);
+    const rejected = await save({ ...standard, Item: "" });
+    assert.equal(rejected.status, 400);
+    assert.equal(rateValues.length, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (oldEmail === undefined) delete process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL; else process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL = oldEmail;
+    if (oldKey === undefined) delete process.env.GOOGLE_PRIVATE_KEY; else process.env.GOOGLE_PRIVATE_KEY = oldKey;
+  }
+});

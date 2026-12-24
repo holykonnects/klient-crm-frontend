@@ -1,5 +1,5 @@
 import { SHEETS } from "../_lib/crmConfig.js";
-import { appendValues, appendedRowNumber, buildRow, getSheetsAuthSubjects, getValues, resolveSheetTitle, rowsToObjects, updateCell } from "../_lib/googleSheets.js";
+import { appendValues, appendedRowNumber, buildRow, getSheetsAuthSubjects, getValues, resolveSheetTitle, rowsToObjects, updateCell, updateValues } from "../_lib/googleSheets.js";
 import { buildQuotationSetWorkbook } from "../_lib/quotationSetExport.js";
 import { exportQuotationToDrive, startQuotationPdfExport, prepareQuotationPdfExport, finishQuotationPdfExport } from "../_lib/quotationPdfExport.js";
 import { readQuotationExportReceipt } from "../_lib/quotationExportReceipt.js";
@@ -108,6 +108,14 @@ async function saveAdminRow(table, user, submitted) {
   if (!isAdmin(user, loginRows)) { const error = new Error("Admin access is required"); error.status = 403; throw error; }
   const spreadsheetId = tableSpreadsheet(definition);
   const rowNumber = Number(submitted.__rowNumber) || 0;
+  if (table === "rates") {
+    if (!clean(submitted.Item) || !clean(submitted.Scope) || !["yes", "no"].includes(clean(submitted["Include Default"]).toLowerCase())) {
+      const error = new Error("Select Include Default (Yes or No), Scope, and enter an Item name.");
+      error.status = 400;
+      throw error;
+    }
+    submitted = { ...submitted, Item: clean(submitted.Item), System: clean(submitted.System) || "ALL", "Qty Driver": clean(submitted["Qty Driver"]) || "MANUAL" };
+  }
   const failures = [];
   let saved;
   for (const auth of adminSheetAuthCandidates()) {
@@ -121,6 +129,11 @@ async function saveAdminRow(table, user, submitted) {
       headers = parseQuotationAdminTable(sheet.values).headers;
       if (!headers.length) throw new Error(`No headers were found in quotation configuration sheet: ${sheetName}`);
       editableHeaders = headers.filter((header) => header && !definition.readOnly.includes(header));
+      if (rowNumber >= 2 && table === "rates") {
+        mutationStarted = true;
+        await updateValues(spreadsheetId, sheetName, rowNumber, buildRow(headers, submitted, { timestampFields: [] }), auth);
+        return { ok: true, created: false, rowNumber, engineVersion: QUOTATION_ENGINE_VERSION };
+      }
       if (rowNumber >= 2) {
         const firstHeader = editableHeaders[0];
         mutationStarted = Boolean(firstHeader);
@@ -220,8 +233,7 @@ async function getAthleticCatalog() {
   const ratesSheet = await resolveSheetTitle(spreadsheetId, ["Rate Library"]);
   const presets = rowsToObjects(await getValues(spreadsheetId, presetsSheet))
     .filter((row) => clean(row.Preset));
-  const rateLibrary = rowsToObjects(await getValues(spreadsheetId, ratesSheet))
-    .map((row, index) => ({ ...row, __rowNumber: index + 2 }))
+  const rateLibrary = parseQuotationAdminTable(await getValues(spreadsheetId, ratesSheet)).rows
     .filter((row) => clean(row.Item));
   const listValues = await getValues(spreadsheetId, listsSheet);
   const [headers = [], ...rows] = listValues;

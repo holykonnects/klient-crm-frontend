@@ -1,0 +1,72 @@
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import QuotationBuilder from './QuotationBuilder';
+jest.mock('./AuthContext', () => ({useAuth: () => ({user:{ username:'quote-test', role:'Admin' }})}));
+jest.mock('./QuotationRichTextEditor', () => () => null);
+const catalogue = { categories:['Football','Basketball'], subcategories:{Football:['Posts'],Basketball:['Posts']}, items:{
+  'Football|||Posts':[{code:'GP',name:'Goal post',unit:'Pair',rate:700,desc:'Football goal post'}],
+  'Basketball|||Posts':[{code:'GP',name:'Goal post',unit:'Each',rate:100,desc:'Basketball post'}],
+}, tcOptions:['Equipment'], tcTerms:{Equipment:[]}, lists:{}, rateLibrary:[] };
+const imageUrl='https://drive.google.com/file/d/1obzLMUEVUyb2n7t1yv_PU6K4Ak4_bE_X/view';
+const tick=()=>new Promise(resolve=>setTimeout(resolve,30));
+test('one catalogue selection fills a line, and an uploaded picture survives draft save with rate and quantity unchanged', async () => {
+  global.IS_REACT_ACT_ENVIRONMENT=true;
+  const rootNode=document.createElement('div'); document.body.appendChild(rootNode);
+  const root=createRoot(rootNode);
+  const oldFetch=global.fetch;
+  const requests=[];
+  const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+  global.fetch=jest.fn(async (url, options) => {
+    if (options?.method==='POST') {
+      const body=JSON.parse(options.body); requests.push(body);
+      if(body.action==='uploadImage') return response({ok:true,imageUrl,imagePreviewUrl:'/api/quotations?action=previewUploadedImage&token=test',imageName:'test.png'});
+      if(body.action==='saveQuote') return response({ok:true,quote:{quoteId:body.quote.quoteId,status:'Draft'}});
+    }
+    if(url.includes('getCatalog')) return response({ok:true,data:catalogue});
+    if(url.includes('listQuotes')) return response({ok:true,quotes:[]});
+    if(url.includes('getLeadsForUser')) return response({ok:true,leads:[]});
+    return response({ok:true});
+  });
+  const button=(el,label)=>Array.from(el.querySelectorAll('button')).find(b=>b.textContent.trim()===label);
+  const inputLabel=(el,label)=>{
+    const l=Array.from(el.querySelectorAll('label')).find(n=>n.textContent.trim()===label);
+    return l && document.getElementById(l.htmlFor);
+  };
+  try {
+    await act(async()=>{root.render(<QuotationBuilder/>); await tick();});
+    const quick=inputLabel(rootNode,'Quick add item from Equipment BD');
+    expect(quick).toBeTruthy();
+    await act(async()=>quick.focus());
+    const goal=Array.from(document.querySelectorAll('[role="option"]')).find(n=>n.textContent.includes('Football / Posts'));
+    expect(goal).toBeTruthy();
+    await act(async()=>goal.click());
+    let line=rootNode.querySelector('section[aria-label="Quotation line 1"]');
+    expect(line).toBeTruthy();
+    expect(inputLabel(line,'Unit').value).toBe('Pair');
+    expect(inputLabel(line,'Unit price (₹)').value).toBe('700');
+    expect(inputLabel(line,'Quantity').value).toBe('1');
+    expect(rootNode.querySelectorAll('section[aria-label^="Quotation line "]')).toHaveLength(1);
+    await act(async()=>button(line,'Add image').click());
+    const input=document.querySelector('input[type=file]');
+    expect(input).toBeTruthy();
+    const file=new File(['mock image bytes'],'test.png',{type:'image/png'});
+    Object.defineProperty(input,'files',{value:[file]});
+    await act(async()=>{input.dispatchEvent(new Event('change',{bubbles:true})); await tick(); await tick();});
+    expect(requests.some(body=>body.action==='uploadImage')).toBe(true);
+    line=rootNode.querySelector('section[aria-label="Quotation line 1"]');
+    expect(button(line,'Change image')).toBeTruthy();
+    await act(async()=>{button(rootNode,'Save Draft').click();await tick();});
+    const saved=requests.find(body=>body.action==='saveQuote').quote.payload;
+    expect(saved.items).toHaveLength(1);
+    expect(saved.items[0]).toEqual(expect.objectContaining({category:'Football',itemCode:'GP',unit:'Pair',qty:1,rate:700,imageUrl}));
+    expect(saved.builderState.rows[0].imagePreviewUrl).toContain('previewUploadedImage');
+    // Explicit removal must also survive the next save.
+    await act(async()=>button(line,'Change image').click());
+    await act(async()=>button(document,'Remove image').click());
+    await act(async()=>{button(rootNode,'Save Draft').click();await tick();});
+    const last=requests.filter(body=>body.action==='saveQuote').at(-1).quote.payload;
+    expect(last.items[0].imageRemoved).toBe(true);
+    expect(last.items[0].imageUrl).toBeUndefined();
+    expect(last.items[0].rate).toBe(700);
+  } finally {await act(async()=>root.unmount()); rootNode.remove(); global.fetch=oldFetch; delete global.IS_REACT_ACT_ENVIRONMENT;}
+});

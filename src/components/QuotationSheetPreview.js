@@ -1,3 +1,4 @@
+import { quotationImageDisplay } from '../utils/quotationImageDisplay';
 import { sortQuotationOptions } from '../utils/quotationOptionSort';
 import React, { useState } from 'react';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Select, Tooltip, Typography } from '@mui/material';
@@ -18,13 +19,6 @@ function commercialValue(items, field, globalValue) {
 }
 
 const displaySummaryValue = value => typeof value === 'number' ? `₹${money(value)}` : value;
-
-function driveImageUrl(value) {
-  const url = String(value || '').trim();
-  if (!url) return '';
-  const match = url.match(/[-\w]{25,}/);
-  return match ? `https://drive.google.com/thumbnail?id=${match[0]}&sz=w320` : url;
-}
 
 function displayDate(value) {
   if (!value) return '';
@@ -208,7 +202,7 @@ function SetQuotationPreview({ meta, sets, gstPct, terms, termsType, termTypes, 
                 <Box sx={{ ...cell, textAlign: 'center', fontWeight: 700 }}>{currentSerial}</Box>
                 <Box sx={cell}>{item.item || '-'}</Box>
                 <Box sx={{ ...cell, minHeight: 82, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  {item.imageUrl ? <Box component="img" src={driveImageUrl(item.imageUrl)} alt={item.imageItemCode || item.item || 'Quotation item'} sx={{ width: 88, height: 70, objectFit: 'contain' }} /> : '-'}
+                  {item.imageUrl ? <Box component="img" src={quotationImageDisplay(item)} alt={item.imageItemCode || item.item || 'Quotation item'} sx={{ width: 88, height: 70, objectFit: 'contain' }} /> : '-'}
                 </Box>
                 <Box className="quotation-preview-rich-text" sx={{ ...cell, minHeight: 72 }} dangerouslySetInnerHTML={{ __html: safeRichHtml(item.descHtml, item.description) }} />
                 <Box sx={{ ...cell, textAlign: 'center' }}>{item.unit || '-'}</Box>
@@ -267,7 +261,7 @@ export default function QuotationSheetPreview({ quoteType = 'standard', meta, ro
               <Box sx={cell}>{row.subCategory}</Box>
               <Box sx={cell}>{row.libraryItem || row.itemCode || (quoteType === 'athletic' ? 'Manual athletic item' : '-')}</Box>
               <Box sx={{ ...cell, minHeight: 92, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                {row.imageUrl ? <Box component="img" src={driveImageUrl(row.imageUrl)} alt={row.itemCode} sx={{ width: 86, height: 74, objectFit: 'contain' }} /> : '-'}
+                {row.imageUrl ? <Box component="img" src={quotationImageDisplay(row)} alt={row.itemCode} sx={{ width: 86, height: 74, objectFit: 'contain' }} /> : '-'}
               </Box>
               <Box className="quotation-preview-rich-text" sx={{ ...cell, minHeight: 92 }} dangerouslySetInnerHTML={{ __html: safeRichHtml(row.descHtml, row.desc) }} />
               <Box sx={{ ...cell, textAlign: 'center' }}>{row.unit || '-'}</Box>

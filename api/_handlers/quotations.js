@@ -8,9 +8,11 @@ import { getSavedQuote, listSavedQuotes, saveQuoteRevision } from "../_lib/quota
 import { parseQuotationAdminTable } from "../_lib/quotationAdmin.js";
 import { buildTermsCatalog } from "../_lib/quotationTerms.js";
 import { resolveLeadOwnerIdentity } from "../_lib/leadSourceIdentity.js";
-import { quotationImageReference, resolveQuotationImages } from "../_lib/quotationImages.js";
+import { quotationImageReference, resolveQuotationImages, downloadQuotationImage } from "../_lib/quotationImages.js";
 import { footballCatalogueKey, footballCatalogueRates, footballRateIssues } from "../../src/utils/footballRateCatalogue.js";
 import { fieldEventIssues } from "../../src/components/fieldEventPackages.js";
+import { requireSession, verifySignedToken } from "../_lib/sessionAuth.js";
+import { uploadQuotationImage } from "../_lib/quotationImageUpload.js";
 
 export const QUOTATION_ENGINE_VERSION = "quotation-v1";
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
@@ -400,7 +402,7 @@ async function prepareQuotationExport(payload = {}, user, loginRows) {
   }
   const items = payload.quoteType === "project-set"
     ? (payload.setQuotation?.sets || []).flatMap((set) => set.items || []) : payload.items || [];
-  const needsCatalog = items.some((item) => !quotationImageReference(item.imageUrl) && (
+  const needsCatalog = items.some((item) => item.imageRemoved !== true && !quotationImageReference(item.imageUrl) && (
     payload.quoteType === "project-set"
       ? item.imageCategory && item.imageSubCategory && item.imageItemCode
       : item.category && item.subCategory && item.itemCode
@@ -413,6 +415,19 @@ export default async function handler(req, res) {
   try {
     if (req.method === "GET") {
       const action = clean(req.query.action);
+      if (action === "previewUploadedImage") {
+        const session = requireSession(req);
+        const token = verifySignedToken(req.query.token);
+        if (token.type !== 'quotation-upload-preview' || !/^[-\w]{25,}$/.test(String(token.fileId || '')) ||
+          (session.sub !== token.sub && !canUseQuotation(session.sub, await getLoginRows()))) {
+          return res.status(403).json({ ok: false, error: 'Image access denied' });
+        }
+        const image = await downloadQuotationImage(token.fileId);
+        res.setHeader('Content-Type', image.contentType);
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return res.status(200).end(image.body);
+      }
       if (action === "getCatalog") {
         return res.status(200).json(req.query.type === "athletic" ? await getAthleticCatalog() : await getCatalog());
       }
@@ -436,6 +451,11 @@ export default async function handler(req, res) {
     }
     if (req.method === "POST") {
       const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+      if (body.action === "uploadImage") {
+        const session = requireSession(req);
+        if (!canUseQuotation(session.sub, await getLoginRows())) return res.status(403).json({ ok: false, error: 'Quotation access required' });
+        return res.status(200).json({ ok: true, ...(await uploadQuotationImage(body.file, session)) });
+      }
       if (body.action === "setRateDefault") return res.status(200).json(await setRateDefault(body.user, body.selection));
       if (body.action === "saveAdminRow") return res.status(200).json(await saveAdminRow(clean(body.table), body.user, body.row || {}));
       if (body.action === "saveQuote") {

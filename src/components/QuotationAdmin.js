@@ -1,3 +1,4 @@
+import { sortQuotationOptions } from '../utils/quotationOptionSort';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent,
@@ -201,7 +202,7 @@ export default function QuotationAdmin({ user, onClose }) {
       <InputLabel>{header}</InputLabel>
       <Select label={header} value={text(editing?.[header])} onChange={event => updateEditorField(header, event.target.value)}>
         <MenuItem value=""><em>None</em></MenuItem>
-        {[...new Set([text(editing?.[header]), ...options].filter(Boolean))].map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+        {sortQuotationOptions([...new Set([text(editing?.[header]), ...options].filter(Boolean))]).map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
       </Select>
     </FormControl>;
     return <TextField key={header} label={header} value={text(editing?.[header])} onChange={event => updateEditorField(header, event.target.value)} multiline={/description|notes|comment|terms|equipment|flooring/i.test(header)} minRows={/description|notes|comment|terms|equipment|flooring/i.test(header) ? 3 : 1} fullWidth />;
@@ -226,14 +227,14 @@ export default function QuotationAdmin({ user, onClose }) {
           {table === 'terms' && <FormControl size="small" sx={{ minWidth: 160, bgcolor: '#fff' }}>
             <InputLabel>Terms Type</InputLabel>
             <Select value={termsType} label="Terms Type" onChange={e => { setTermsType(e.target.value); setPage(0); }}>
-              {termsTypes.map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}
+              {sortQuotationOptions(termsTypes).map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}
             </Select>
           </FormControl>}
           {table === 'rates' && <TextField select size="small" label="Scope" value={scopeFilter} sx={{ minWidth: 150 }} onChange={event => { setScopeFilter(event.target.value); setPage(0); }}>
             {['All', 'Football Field'].map(scope => <MenuItem key={scope} value={scope}>{scope}</MenuItem>)}
           </TextField>}
           {table === 'rates' && <TextField select size="small" label="Rate section"  value={rateSection} sx={{ minWidth: 170 }} onChange={event => { setRateSection(event.target.value); setPage(0); }}>
-            {['All', 'Standard', 'Non-standard'].map(section => <MenuItem key={section} value={section}>{section}</MenuItem>)}
+            {['All', 'Non-standard', 'Standard'].map(section => <MenuItem key={section} value={section}>{section}</MenuItem>)}
           </TextField>}
           <TextField size="small" label="Search" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} />
           {table === 'rates' && <Button variant="outlined" disabled={loading || togglingDefault} onClick={() => { load(savedRowNumber, rowsPerPage, rateCatalog); refreshRateCatalog(); }}>Refresh</Button>}

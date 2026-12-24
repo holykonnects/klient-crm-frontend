@@ -32,7 +32,7 @@ export default function AthleticVolumeCalculator({ rows, rowIndex, quotedArea, o
         <TextField type="number" label="Depth / thickness" value={depth}
           inputProps={{ min: 0, step: 'any' }} onChange={event => setDepth(event.target.value)} />
         <TextField select label="Unit" value={depthUnit} onChange={event => setDepthUnit(event.target.value)}>
-          {['mm', 'cm', 'm'].map(unit => <MenuItem key={unit} value={unit}>{unit}</MenuItem>)}
+          {['cm', 'm', 'mm'].map(unit => <MenuItem key={unit} value={unit}>{unit}</MenuItem>)}
         </TextField>
       </Box>
       <Box role="status" aria-live="polite" sx={{ py: 1 }}>

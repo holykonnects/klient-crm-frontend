@@ -1,3 +1,4 @@
+import { sortQuotationOptions } from '../utils/quotationOptionSort';
 import React, { useState } from 'react';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Select, Tooltip, Typography } from '@mui/material';
 import AddCircleOutline from '@mui/icons-material/AddCircleOutline';
@@ -96,7 +97,7 @@ function TermsPreview({
           aria-label="Terms and conditions type"
           sx={{ minWidth: 140, height: 32, bgcolor: '#fff', fontSize: '0.72rem' }}
         >
-          {termTypes.map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}
+          {sortQuotationOptions(termTypes).map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}
         </Select>
         <Tooltip title="Restore master terms">
           <span><IconButton size="small" onClick={onTermsReset} disabled={!onTermsReset} aria-label="Restore master terms"><RestartAlt fontSize="small" /></IconButton></span>

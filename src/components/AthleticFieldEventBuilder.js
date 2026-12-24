@@ -1,3 +1,4 @@
+import { sortQuotationOptions } from '../utils/quotationOptionSort';
 import React from 'react';
 import { Alert, Autocomplete, Box, Button, Checkbox, FormControlLabel, Link, MenuItem, TextField, Typography } from '@mui/material';
 import { FIELD_EVENTS, fieldEventConfig, fieldEventEquipmentOptions } from './fieldEventPackages';
@@ -27,7 +28,7 @@ export function FieldEventDiagram({ event, config }) {
 }
 
 export default function AthleticFieldEvents({ selections = {}, onChange, issues = [], catalog = {} }) {
-  const equipmentOptions = React.useMemo(() => fieldEventEquipmentOptions(catalog), [catalog]);
+  const equipmentOptions = React.useMemo(() => sortQuotationOptions(fieldEventEquipmentOptions(catalog), item => `${item.category} / ${item.subCategory} / ${item.code}${item.name && item.name !== item.code ? ` - ${item.name}` : ''}`), [catalog]);
   const update = (event, patch) => onChange({ ...selections, [event.id]: { ...fieldEventConfig(event, selections), ...patch } });
   return <Box component="section" aria-label="Field event packages" sx={{ py: 2, mb: 2.5, borderTop: '1px solid #dbe3ef' }}>
     <Typography variant="subtitle2" sx={{ mb: 1 }}>Field Event Packages</Typography>

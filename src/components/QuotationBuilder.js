@@ -1,3 +1,4 @@
+import { sortQuotationOptions, quotationItemLabel } from '../utils/quotationOptionSort';
 // src/components/QuotationBuilder.js
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -374,9 +375,9 @@ export default function QuotationBuilder() {
   const athleticTotals = useMemo(() => calculateItemTotals(rows, athleticPricing), [rows, athleticPricing]);
   const projectSetTotals = useMemo(() => setQuoteTotals(quotationSets, setGstPct), [quotationSets, setGstPct]);
 
-  const subCatsFor = (cat) => catalog?.subcategories?.[cat] || [];
-  const itemsFor = (cat, sub) => (catalog?.items?.[`${cat}|||${sub}`]) || [];
-  const tcOptions = catalog?.tcOptions?.length ? catalog.tcOptions : TC_FALLBACK_OPTIONS;
+  const subCatsFor = (cat) => sortQuotationOptions(catalog?.subcategories?.[cat] || []);
+  const itemsFor = (cat, sub) => sortQuotationOptions(catalog?.items?.[`${cat}|||${sub}`] || [], quotationItemLabel);
+  const tcOptions = sortQuotationOptions(catalog?.tcOptions?.length ? catalog.tcOptions : TC_FALLBACK_OPTIONS);
   const sourceTerms = catalog?.tcTerms?.[meta.tcType] || [];
   const selectedTerms = Object.prototype.hasOwnProperty.call(termsByType, meta.tcType)
     ? termsByType[meta.tcType]
@@ -841,9 +842,9 @@ export default function QuotationBuilder() {
           <FormControl size="small" sx={{ minWidth: 230, ...fieldSx }}>
             <InputLabel>Quotation Type</InputLabel>
             <Select value={quoteType} label="Quotation Type" onChange={e => handleQuoteTypeChange(e.target.value)} sx={selectSx}>
-              <MenuItem value="standard">Standard Sports / Equipment</MenuItem>
               <MenuItem value="athletic">Athletic Track / Automatic BOQ</MenuItem>
               <MenuItem value="project-set">Project BOQ / Multiple Sets</MenuItem>
+              <MenuItem value="standard">Standard Sports / Equipment</MenuItem>
             </Select>
           </FormControl>
           {lastExport && isHttpUrl(lastExport.url) && (
@@ -925,7 +926,7 @@ export default function QuotationBuilder() {
                   fullWidth
                   autoHighlight
                   openOnFocus
-                  options={leadOptions}
+                  options={sortQuotationOptions(leadOptions, option => normalizeQuotationLead(option).company || normalizeQuotationLead(option).contactName || normalizeQuotationLead(option).display)}
                   value={selectedLead}
                   loading={leadLookupLoading}
                   filterOptions={(options, state) => filterQuotationLeads(options, state.inputValue)}
@@ -990,8 +991,8 @@ export default function QuotationBuilder() {
                 <FormControl fullWidth size="small" sx={fieldSx}>
                   <InputLabel>PDF Layout</InputLabel>
                   <Select value={meta.layout} label="PDF Layout" onChange={e => setMeta(m => ({ ...m, layout: e.target.value }))} sx={selectSx}>
-                    <MenuItem value="portrait">Portrait</MenuItem>
                     <MenuItem value="landscape">Landscape</MenuItem>
+                    <MenuItem value="portrait">Portrait</MenuItem>
                   </Select>
                 </FormControl>
               </Grid>
@@ -1090,7 +1091,7 @@ export default function QuotationBuilder() {
                     <FormControl fullWidth size="medium" sx={fieldSx}>
                       <InputLabel>{label}</InputLabel>
                       <Select value={athletic[key]} label={label} onChange={e => setAthletic(a => ({ ...a, [key]: e.target.value }))} sx={selectSx}>
-                        {options.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+                        {sortQuotationOptions(options).map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
                       </Select>
                     </FormControl>
                   </Grid>
@@ -1099,7 +1100,7 @@ export default function QuotationBuilder() {
                   <FormControl fullWidth size="medium" sx={fieldSx}>
                     <InputLabel>Preset / Benchmark</InputLabel>
                     <Select value={athletic.preset} label="Preset / Benchmark" onChange={e => handleAthleticPreset(e.target.value)} sx={selectSx}>
-                      {(catalog?.lists?.['Preset / Benchmark'] || []).map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+                      {sortQuotationOptions(catalog?.lists?.['Preset / Benchmark'] || []).map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
                     </Select>
                   </FormControl>
                 </Grid>
@@ -1168,7 +1169,7 @@ export default function QuotationBuilder() {
               Football items need review before export: {footballIssues.join(' ')}
             </Alert>}
             {quoteType === 'athletic' && optionalRates.length > 0 && <Box sx={{ px: 2, pb: 2 }}>
-              <Autocomplete multiple size="small" options={optionalRates}
+              <Autocomplete multiple size="small" options={sortQuotationOptions(optionalRates, option => `${option.scope} — ${option.label}`)}
                 value={optionalRates.filter(option => (athletic.optionalRateKeys || []).includes(option.key) && !excludedAthleticLibraryKeys.includes(option.key))}
                 isOptionEqualToValue={(option, value) => option.key === value.key}
                 getOptionLabel={option => `${option.scope} — ${option.label}`}
@@ -1189,7 +1190,7 @@ export default function QuotationBuilder() {
                 return <Box key={field} sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                   <FormControlLabel label={label} control={<Switch checked={setting.enabled !== false} onChange={event => update({ enabled: event.target.checked })} />} />
                   <TextField select size="small" label={`${label} mode`} value={setting.mode || 'per-item'} disabled={setting.enabled === false} onChange={event => update({ mode: event.target.value })} sx={{ minWidth: 150 }}>
-                    <MenuItem value="per-item">Per item</MenuItem><MenuItem value="all">All items</MenuItem>
+                    <MenuItem value="all">All items</MenuItem><MenuItem value="per-item">Per item</MenuItem>
                   </TextField>
                   {setting.mode === 'all' && <Box sx={{ minWidth: 180, flex: 1 }}><QuotationChargeField label={`${label} per item`} disabled={setting.enabled === false} value={setting.value ?? 'Included'} onChange={value => update({ value })} sx={fieldSx} /></Box>}
                 </Box>;
@@ -1245,7 +1246,7 @@ export default function QuotationBuilder() {
                       </Box></TableCell>
                       <TableCell>{r.source === 'rate-library'
                         ? <Box sx={{ minHeight: 42, display: 'flex', alignItems: 'center' }}><Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: '#334155' }}>{r.scope || 'Athletic'}</Typography></Box>
-                        : <FormControl fullWidth size="small"><Select value={r.category} displayEmpty disabled={catalogLoading} onChange={e => handleRowChange(i, 'category', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{(catalog?.categories || []).map(c => <MenuItem key={c} value={c}>{c}</MenuItem>)}</Select></FormControl>}</TableCell>
+                        : <FormControl fullWidth size="small"><Select value={r.category} displayEmpty disabled={catalogLoading} onChange={e => handleRowChange(i, 'category', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{sortQuotationOptions(catalog?.categories || []).map(c => <MenuItem key={c} value={c}>{c}</MenuItem>)}</Select></FormControl>}</TableCell>
                       <TableCell>{r.source === 'rate-library'
                         ? <Box sx={{ minHeight: 42, display: 'flex', alignItems: 'center' }}><Typography sx={{ fontSize: '0.76rem', color: '#475569' }}>{r.system || 'ALL'}</Typography></Box>
                         : <FormControl fullWidth size="small"><Select value={r.subCategory} displayEmpty disabled={!r.category} onChange={e => handleRowChange(i, 'subCategory', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{subcats.map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}</Select></FormControl>}</TableCell>
@@ -1253,7 +1254,7 @@ export default function QuotationBuilder() {
                         {r.source === 'rate-library'
                           ? <Box sx={{ minHeight: 42, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}><Typography sx={{ fontSize: '0.76rem', lineHeight: 1.35, fontWeight: 700, color: '#334155' }}>{r.libraryItem}</Typography>
                             {r.itemCode && <Typography sx={{ mt: 0.45, fontSize: '0.65rem', color: '#64748b' }}>Image reference: {r.itemCode}</Typography>}</Box>
-                          : <FormControl fullWidth size="small"><Select value={r.itemCode} displayEmpty disabled={!r.subCategory} onChange={e => handleRowChange(i, 'itemCode', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{items.map(it => <MenuItem key={it.code} value={it.code}>{it.name && it.name !== it.code ? `${it.code} — ${it.name}` : it.code}</MenuItem>)}</Select></FormControl>}
+                          : <FormControl fullWidth size="small"><Select value={r.itemCode} displayEmpty disabled={!r.subCategory} onChange={e => handleRowChange(i, 'itemCode', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{items.map(it => <MenuItem key={it.code} value={it.code}>{quotationItemLabel(it)}</MenuItem>)}</Select></FormControl>}
                       </TableCell>
                       <TableCell>{r.source === 'rate-library'
                         ? <Box sx={{ minHeight: 42, display: 'flex', alignItems: 'center' }}>
@@ -1355,7 +1356,7 @@ export default function QuotationBuilder() {
         <DialogContent dividers sx={{ display: 'grid', gap: 2 }}>
           {calculationEditor && <AthleticItemContext row={athleticRows[calculationEditor.rowIndex]} quotedArea={athleticRowContext(athleticRows[calculationEditor.rowIndex], athleticContext).area} />}
           <TextField select fullWidth label="Calculation basis" value={calculationEditor?.driver || 'MANUAL'} onChange={event => setCalculationEditor(current => ({ ...current, driver: event.target.value }))}>
-            {[['AREA', 'Surface area'], ['AREA_X_FACTOR', 'Surface area × depth / factor'], ['PERIMETER', 'Drain perimeter'], ['PERIMETER_X_FACTOR', 'Drain perimeter × section / factor'], ['MANUAL', 'Manual quantity']].map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+            {sortQuotationOptions([['AREA', 'Surface area'], ['AREA_X_FACTOR', 'Surface area × depth / factor'], ['PERIMETER', 'Drain perimeter'], ['PERIMETER_X_FACTOR', 'Drain perimeter × section / factor'], ['MANUAL', 'Manual quantity']], entry => entry[1]).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
           </TextField>
           {['AREA_X_FACTOR', 'PERIMETER_X_FACTOR', 'MANUAL'].includes(calculationEditor?.driver) && <TextField fullWidth type="number" label={calculationEditor?.driver === 'MANUAL' ? 'Quantity' : 'Depth (metres) / factor'} value={calculationEditor?.factor ?? ''} inputProps={{ min: 0, step: 'any' }} onChange={event => setCalculationEditor(current => ({ ...current, factor: event.target.value }))} />}
         </DialogContent>
@@ -1384,9 +1385,9 @@ export default function QuotationBuilder() {
         <DialogContent dividers>
           <Typography sx={{ mb: 2, fontSize: '0.78rem', color: '#64748b' }}>This mapping changes only the image reference. The athletic scope, system, description, quantity calculation, unit and rate remain unchanged.</Typography>
           <Grid container spacing={2}>
-            <Grid item xs={12}><FormControl fullWidth><InputLabel>Category</InputLabel><Select label="Category" value={imageSelector?.category || ''} onChange={event => updateImageSelector('category', event.target.value)}>{(catalog?.categories || []).map(category => <MenuItem key={category} value={category}>{category}</MenuItem>)}</Select></FormControl></Grid>
+            <Grid item xs={12}><FormControl fullWidth><InputLabel>Category</InputLabel><Select label="Category" value={imageSelector?.category || ''} onChange={event => updateImageSelector('category', event.target.value)}>{sortQuotationOptions(catalog?.categories || []).map(category => <MenuItem key={category} value={category}>{category}</MenuItem>)}</Select></FormControl></Grid>
             <Grid item xs={12}><FormControl fullWidth disabled={!imageSelector?.category}><InputLabel>Sub Category</InputLabel><Select label="Sub Category" value={imageSelector?.subCategory || ''} onChange={event => updateImageSelector('subCategory', event.target.value)}>{subCatsFor(imageSelector?.category).map(subCategory => <MenuItem key={subCategory} value={subCategory}>{subCategory}</MenuItem>)}</Select></FormControl></Grid>
-            <Grid item xs={12}><FormControl fullWidth disabled={!imageSelector?.subCategory}><InputLabel>Item Code / Image</InputLabel><Select label="Item Code / Image" value={imageSelector?.itemCode || ''} onChange={event => updateImageSelector('itemCode', event.target.value)}>{itemsFor(imageSelector?.category, imageSelector?.subCategory).map(item => <MenuItem key={item.code} value={item.code}>{item.name && item.name !== item.code ? `${item.code} — ${item.name}` : item.code}</MenuItem>)}</Select></FormControl></Grid>
+            <Grid item xs={12}><FormControl fullWidth disabled={!imageSelector?.subCategory}><InputLabel>Item Code / Image</InputLabel><Select label="Item Code / Image" value={imageSelector?.itemCode || ''} onChange={event => updateImageSelector('itemCode', event.target.value)}>{itemsFor(imageSelector?.category, imageSelector?.subCategory).map(item => <MenuItem key={item.code} value={item.code}>{quotationItemLabel(item)}</MenuItem>)}</Select></FormControl></Grid>
           </Grid>
         </DialogContent>
         <DialogActions>

@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom';
 // src/components/DealsTable.js
 import { HandheldRecordClose, recordMenuProps } from "./HandheldRecordModal";
 import { ownershipColumns, useOwnershipHistory } from "./OwnershipActions";
@@ -232,6 +233,8 @@ function DealsTable() {
 
   // table controls
   const [searchTerm, setSearchTerm] = useState("");
+  const assistantLocation = useLocation();
+  useEffect(() => { if (assistantLocation.state?.assistantRecordQuery) setSearchTerm(String(assistantLocation.state.assistantRecordQuery)); }, [assistantLocation.key, assistantLocation.state]);
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const [filterStage, setFilterStage] = useState("");
   const [filterType, setFilterType] = useState("");

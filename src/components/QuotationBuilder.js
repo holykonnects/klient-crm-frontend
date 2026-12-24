@@ -10,6 +10,7 @@ import {
 import AddCircleOutline from '@mui/icons-material/AddCircleOutline';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import PictureInPictureAlt from '@mui/icons-material/PictureInPictureAlt';
+import MoreHorizOutlined from '@mui/icons-material/MoreHorizOutlined';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import FolderOpen from '@mui/icons-material/FolderOpen';
@@ -24,13 +25,15 @@ import CalculateOutlined from '@mui/icons-material/CalculateOutlined';
 import MenuBookOutlined from '@mui/icons-material/MenuBookOutlined';
 import '@fontsource/montserrat';
 import { useAuth } from './AuthContext';
+import { useLocation } from 'react-router-dom';
 import QuotationAdmin from './QuotationAdmin';
 import QuotationCatalogPicker from './QuotationCatalogPicker';
 import QuotationTheme from './QuotationTheme';
 import QuotationImageDialog from './QuotationImageDialog';
 import { quotationImageDisplay } from '../utils/quotationImageDisplay';
+import { autoQuotationImage } from '../utils/quotationImageMatch';
 import QuotationLinePosition from './QuotationLinePosition';
-import { quotationCatalogOptions, applyQuotationCatalogItem, isBlankQuotationLine } from '../utils/quotationCatalogPicker';
+import { quotationCatalogKey, quotationCatalogOptions, applyQuotationCatalogItem, isBlankQuotationLine } from '../utils/quotationCatalogPicker';
 import QuotationRichTextEditor from './QuotationRichTextEditor';
 import QuotationSheetPreview from './QuotationSheetPreview';
 import QuotationSetBuilder from './QuotationSetBuilder';
@@ -48,7 +51,7 @@ import { mergeFootballCatalogueRates, footballRateIssues } from '../utils/footba
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { athleticSpecificationDetails } from './athleticSpecificationReference';
 import { itemQuantity, normalizeSets, setQuoteTotals } from './quotationSets';
-import { applyAthleticImageMapping, athleticDrainPerimeter, athleticOptionalRates, athleticRowContext, isFootballFieldScope, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
+import { athleticDrainPerimeter, athleticOptionalRates, athleticRowContext, isFootballFieldScope, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
 import { filterQuotationLeads, normalizeQuotationLead, quotationMetaForLead } from '../utils/quotationLeadOptions';
 import { moveQuotationRowTo } from '../utils/quotationRowOrder';
 import QuotationChargeField from './QuotationChargeField';
@@ -191,6 +194,8 @@ export default function QuotationBuilder() { return <QuotationTheme><QuotationBu
 
 function QuotationBuilderContent() {
   const { user } = useAuth();
+  const location = useLocation();
+  const openedAssistantDraft = useRef(null);
 
   const [quoteType, setQuoteType] = useState('standard');
   const [catalog, setCatalog] = useState(null);
@@ -198,7 +203,7 @@ function QuotationBuilderContent() {
   const [catalogError, setCatalogError] = useState('');
   const [catalogRevision, setCatalogRevision] = useState(0);
   const loadedCatalogType = useRef(null);
-  const [standardRows, setStandardRows] = useState([{ ...emptyRow }]);
+  const [standardRows, setStandardRows] = useState([]);
   const [athleticRows, setAthleticRows] = useState([]);
   const [commercialSettings, setCommercialSettings] = useState({});
   const [athleticCommercialSettings, setAthleticCommercialSettings] = useState({
@@ -250,6 +255,8 @@ function QuotationBuilderContent() {
   const [imageSelector, setImageSelector] = useState(null);
   const [termsByType, setTermsByType] = useState({});
   const [detailedTable, setDetailedTable] = useState(false);
+  const [quoteOptionsOpen, setQuoteOptionsOpen] = useState(false);
+  const [expandedLine, setExpandedLine] = useState(null);
   const [moreQuoteDetails, setMoreQuoteDetails] = useState(false);
   const [pricingExpanded, setPricingExpanded] = useState(false);
   const [layoutExpanded, setLayoutExpanded] = useState(false);
@@ -257,6 +264,37 @@ function QuotationBuilderContent() {
   const itemsRef = useRef(null);
   const previewRef = useRef(null);
   const catalogOptions = useMemo(() => quotationCatalogOptions(catalog), [catalog]);
+  const catalogOptionMap = useMemo(() => new Map(catalogOptions.map(option => [option.id, option])), [catalogOptions]);
+
+  useEffect(() => {
+    if (!catalogOptions.length) return;
+    setStandardRows(current => {
+      const next = current.map(row => autoQuotationImage(row, catalogOptions));
+      return next.some((row, index) => row !== current[index]) ? next : current;
+    });
+  }, [catalogOptions]);
+
+  useEffect(() => {
+    const draft = location.state?.assistantQuoteDraft;
+    if (!draft || openedAssistantDraft.current === location.key) return;
+    if (quoteType !== 'standard') { setQuoteType('standard'); return; }
+    if (catalogLoading || !catalog || loadedCatalogType.current !== 'standard') return;
+    openedAssistantDraft.current = location.key;
+    const requested = Array.isArray(draft.rows) ? draft.rows.slice(0, 52) : [];
+    const prepared = requested.flatMap(row => {
+      const option = catalogOptionMap.get(quotationCatalogKey(row.category, row.subCategory, row.itemCode));
+      const qty = Number(row.qty);
+      if (!option || !Number.isFinite(qty) || qty <= 0) return [];
+      const selected = applyQuotationCatalogItem({ ...emptyRow, qty }, option);
+      return [{ ...selected, qty, rate: option.item.rateMissing ? '' : selected.rate, descHtml: plainTextToHtml(selected.desc) }];
+    });
+    setStandardRows(prepared);
+    setMeta(current => ({ ...current, clientName: String(draft.clientName || '').slice(0, 200), projectName: '', quotationTitle: '', quotationNo: '', clientEmail: '', clientBillingAddress: '', clientGstNumber: '', leadId: '', leadSourceName: '', leadSourceEmail: '', preparedBy: '', preparedByEdited: false, notes: '', tcType: 'Equipment' }));
+    setAttachLead('');setActiveQuoteId('');setLastExport(null);setTermsByType({});setCommercialSettings({});
+    setPricing({freightAmount:'',installationAmount:'',nonEquipmentDiscountPct:0,equipmentDiscountPct:0,nonEquipmentGstPct:18,equipmentGstPct:18,freightInstallGstPct:18});
+    setDraftFeedback({severity:prepared.length===requested.length&&prepared.every(r=>r.rate!==''&&r.unit)?'info':'warning',
+      text:prepared.length===requested.length?'Assistant draft. Review catalogue items, rate and unit before saving. Not saved or linked to a lead yet.':'Some selected items are no longer in Equipment BD. Review the remaining draft before saving.'});
+  }, [location.key, location.state, quoteType, catalog, catalogLoading, catalogOptionMap]);
 
   const [leadOptions, setLeadOptions] = useState([]);
   const [attachLead, setAttachLead] = useState('');
@@ -402,6 +440,8 @@ function QuotationBuilderContent() {
   });
 
   const handleQuoteTypeChange = (nextQuoteType) => {
+    setExpandedLine(null);
+    setQuoteOptionsOpen(false);
     setQuoteType(nextQuoteType);
     if (nextQuoteType === 'athletic' && !activeQuoteId) setManageAthleticDefaults(true);
     setMeta(current => ({
@@ -505,7 +545,7 @@ function QuotationBuilderContent() {
               : `${row.category} : ${row.subCategory} : ${value}`;
             row.descHtml = plainTextToHtml(row.desc);
           }
-          row.imageUrl = found.imageUrl || ''; row.imagePreviewUrl = ''; row.imageName = ''; row.imageRemoved = false;
+          row.imageUrl = found.imageUrl || ''; row.imagePreviewUrl = found.imagePreviewUrl || ''; row.imageCategory = row.category; row.imageSubCategory = row.subCategory; row.imageItemCode = value; row.imageName = ''; row.imageRemoved = false;
         } else if (!libraryRow) {
           row.unit = ''; row.rate = ''; row.desc = ''; row.descHtml = ''; row.imageUrl = ''; row.imagePreviewUrl = ''; row.imageName = ''; row.imageRemoved = false;
         }
@@ -535,14 +575,15 @@ function QuotationBuilderContent() {
     return blank < 0 ? [...prev, row] : prev.map((old, i) => i === blank ? row : old);
   });
   const addRow = () => setRows(prev => [...prev, { ...emptyRow }]);
-  const moveRowTo = (fromIndex, toIndex) => setRows(prev => moveQuotationRowTo(prev, fromIndex, toIndex));
+  const moveRowTo = (fromIndex, toIndex) => { setExpandedLine(null); setRows(prev => moveQuotationRowTo(prev, fromIndex, toIndex)); };
   const removeRow = (i) => {
     const removed = rows[i];
     if (!removed) return;
+    setExpandedLine(null);
     if (removed.libraryKey) setExcludedAthleticLibraryKeys(current => [...new Set([...current, removed.libraryKey])]);
     setRows(prev => {
       const remaining = prev.filter((_, index) => index !== i);
-      return quoteType === 'standard' && !remaining.length ? [{ ...emptyRow }] : remaining;
+      return remaining;
     });
   };
 
@@ -556,10 +597,8 @@ function QuotationBuilderContent() {
   const applyRowImage = (patch, option) => {
     setRows(current => current.map((row, index) => {
       if (index !== imageSelector.rowIndex) return row;
-      const base = option && row.source === 'rate-library'
-        ? applyAthleticImageMapping(row, { category: option.category, subCategory: option.subCategory, itemCode: option.code }, catalog || {})
-        : row;
-      return { ...base, ...patch, imageMappingEdited: true };
+      return { ...row, ...patch, imageMappingEdited: true, imageAutoMatched: false,
+        imageCategory: option?.category || '', imageSubCategory: option?.subCategory || '', imageItemCode: option?.code || '' };
     }));
     setImageSelector(null);
   };
@@ -700,7 +739,7 @@ function QuotationBuilderContent() {
     payload = payload || {};
     const draftMeta = payload.meta || {};
     const draftQuoteType = payload.quoteType || 'standard';
-    const draftRows = payload.builderState?.rows?.length ? payload.builderState.rows : [{ ...emptyRow }];
+    const draftRows = (payload.builderState?.rows || []).map(row => autoQuotationImage(row, catalogOptions, { athletic: draftQuoteType === 'athletic' }));
     setQuoteType(draftQuoteType);
     setMeta(current => ({ ...current, ...draftMeta }));
     setPricing(current => ({ ...current, ...(payload.pricing || {}) }));
@@ -1186,21 +1225,20 @@ function QuotationBuilderContent() {
                     : 'Dropdowns and item details are supplied by Equipment BD.'}
                 </Typography>
               </Box>
-              <Box sx={{ display: 'flex', gap: 0.75, mr: 2, mt: 2, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                {quoteType === 'athletic' && <Button size="small" startIcon={<MenuBookOutlined />} onClick={() => setSpecificationReferenceOpen(true)}>Specification Reference</Button>}
-                {quoteType === 'athletic' && <Button size="small" variant="outlined" startIcon={<RestartAlt />} onClick={restoreAthleticDefaults} sx={{ borderRadius: 1.5 }}>
-                  Reload Library Defaults
-                </Button>}
-                <FormControlLabel sx={{ ml: 0, mr: 0 }} control={<Switch size="small" checked={detailedTable} onChange={event => setDetailedTable(event.target.checked)} />} label="Detailed table" />
-                <Button size="small" startIcon={<AddCircleOutline />} onClick={addRow} sx={{ borderRadius: 1.5 }}>
-                  Blank line
-                </Button>
-              </Box>
+              <Button size="small" endIcon={quoteOptionsOpen ? <ExpandLess /> : <ExpandMore />} onClick={() => setQuoteOptionsOpen(value => !value)} aria-expanded={quoteOptionsOpen} sx={{ mr: 2, mt: 2, whiteSpace: 'nowrap' }}>Options</Button>
             </Box>
+            <Collapse in={quoteOptionsOpen}>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mx: 2, mb: 1.5, p: 1, bgcolor: '#f8fafc', borderRadius: 1.5 }}>
+                {quoteType === 'athletic' && <Button size="small" startIcon={<MenuBookOutlined />} onClick={() => setSpecificationReferenceOpen(true)}>Specification Reference</Button>}
+                {quoteType === 'athletic' && <Button size="small" startIcon={<RestartAlt />} onClick={restoreAthleticDefaults}>Reload defaults</Button>}
+                <FormControlLabel sx={{ ml: 0, mr: 0 }} control={<Switch size="small" checked={detailedTable} onChange={event => setDetailedTable(event.target.checked)} />} label="Detailed table" />
+                <Button size="small" startIcon={<AddCircleOutline />} onClick={addRow}>Blank line</Button>
+              </Box>
+            </Collapse>
             <Box sx={{ px: 2, pb: 2 }}>
               <QuotationCatalogPicker options={catalogOptions} onSelect={quickAddItem} add disabled={catalogLoading}
                 label="Quick add item from Equipment BD" sx={fieldSx} />
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>Search and choose once. Category, item, description, unit, price and image are filled together where available.</Typography>
+
             </Box>
             {quoteType === 'athletic' && athletic.footballField === 'Yes' && !catalogLoading && !catalogError && !baseRateLibrary.some(row => isFootballFieldScope(row.Scope)) &&
               <Alert severity="info" sx={{ mx: 2, mb: 2 }}>No Football Field rates have been configured. Add them in the Athletic Rate Library.</Alert>}
@@ -1221,7 +1259,7 @@ function QuotationBuilderContent() {
             </Box>}
             {catalogLoading && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, pb: 2 }}><CircularProgress size={16} /><Typography variant="body2">Loading Equipment BD…</Typography></Box>}
             {catalogError && <Alert severity="error" sx={{ mx: 2, mb: 2 }}>{catalogError}</Alert>}
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, px: 2, pb: 2 }}>
+            <Collapse in={quoteOptionsOpen}>            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, px: 2, pb: 2 }}>
               {['freight', 'installation'].map(field => {
                 const setting = activeCommercialSettings[field] || {};
                 const label = field === 'freight' ? 'Freight' : 'Installation';
@@ -1235,7 +1273,7 @@ function QuotationBuilderContent() {
                 </Box>;
               })}
             </Box>
-            {quoteType === 'athletic' && rows.some(row => !row.imageUrl) && <Alert severity="info" sx={{ mx: 2, mb: 2 }}>Images not selected: {rows.filter(row => !row.imageUrl).length}</Alert>}
+</Collapse>
             {quoteType === 'athletic' && !catalogLoading && !catalogError && manageAthleticDefaults
               && !generatedAthleticDefaults.some(row => String(row.scope).trim().toLowerCase() === 'surface') && (
               <Alert severity="warning" sx={{ mx: 2, mb: 2 }}>
@@ -1245,19 +1283,25 @@ function QuotationBuilderContent() {
             {!catalogLoading && !catalogError && !(catalog?.categories || []).length && (
               <Alert severity="warning" sx={{ mx: 2, mb: 2 }}>Equipment BD loaded, but no Category, Sub Category and Item Code records were found.</Alert>
             )}
-            {!detailedTable ? <Box sx={{ display: 'grid', gap: 1.25, px: { xs: 1, sm: 2 }, pb: 2 }}>
-              {!rows.length && <Typography color="text.secondary" variant="body2" sx={{ p: 2 }}>Choose an Equipment BD item or add an optional rate-library item to begin.</Typography>}
+            {!detailedTable ? <Box sx={{ mx: { xs: 1, sm: 2 }, mb: 2, border: '1px solid #dbe3ef', borderRadius: 2, overflow: 'hidden' }}>
+              {!rows.length && <Typography color="text.secondary" variant="body2" sx={{ p: 2 }}>Search above to add your first item.</Typography>}
               {rows.map((r, i) => {
-                const lineRate = toNumber(r.rateOverride !== undefined && r.rateOverride !== null && r.rateOverride !== '' ? r.rateOverride : r.rate);
+                const lineRate = toNumber(r.rateOverride != null && r.rateOverride !== '' ? r.rateOverride : r.rate);
                 const specification = quoteType === 'athletic' ? athleticSpecificationDetails(r) : null;
+                const chosen = catalogOptionMap.get(quotationCatalogKey(r.category, r.subCategory, r.itemCode));
+                const photo = quotationImageDisplay(r);
+                const expanded = expandedLine === i;
                 return <Box component="section" aria-label={`Quotation line ${i + 1}`} key={r.libraryKey || `manual-${i}`}
-                  sx={{ bgcolor: '#fff', border: '1px solid #dbe3ef', borderRadius: 2, p: { xs: 1.25, sm: 1.5 }, minWidth: 0 }}>
-                  <Box className="quotation-line-main">
-                    <Box sx={{ minWidth: 0, gridArea: 'item' }}>
-                      {r.source === 'rate-library' ? <>
-                        <Typography sx={{ fontSize: '0.88rem', fontWeight: 750, lineHeight: 1.35, overflowWrap: 'anywhere' }}>{r.libraryItem}</Typography>
-                        <Typography variant="caption" color="text.secondary">{r.scope || 'Athletic'} · {r.system || 'ALL'}</Typography>
-                      </> : <QuotationCatalogPicker options={catalogOptions} row={r} label={`Item ${i + 1}`} disabled={catalogLoading} onSelect={option => chooseCatalogLine(i, option)} sx={fieldSx} />}
+                  sx={{ bgcolor: '#fff', borderBottom: i === rows.length - 1 ? 0 : '1px solid #dbe3ef', p: { xs: 1, sm: 1.25 }, minWidth: 0 }}>
+                  <Box className="quotation-simple-line">
+                    <Box sx={{ minWidth: 0, gridArea: 'item', display: 'flex', alignItems: 'flex-start', gap: .75 }}>
+                      <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ minWidth: 18, mt: .3 }}>{i + 1}.</Typography>
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        {r.source === 'rate-library' || r.itemCode ? <>
+                          <Typography fontWeight={700} sx={{ fontSize: '.84rem', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{r.libraryItem || (chosen?.title && chosen.title !== r.itemCode ? chosen.title : r.subCategory || r.itemCode)}</Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{r.source === 'rate-library' ? r.scope : [r.category, r.itemCode].filter(Boolean).join(' · ')}</Typography>
+                        </> : <QuotationCatalogPicker options={catalogOptions} row={r} label={`Item ${i + 1}`} disabled={catalogLoading} onSelect={option => chooseCatalogLine(i, option)} sx={fieldSx} />}
+                      </Box>
                     </Box>
                     <Box sx={{ gridArea: 'unit', minWidth: 0 }}>
                       {quoteType === 'athletic' ? <AthleticUnitField row={athleticRows[i]} quotedArea={athleticRowContext(athleticRows[i], athleticContext).area} options={[...(catalog?.lists?.Units || catalog?.lists?.Unit || []), ...(catalog?.rateLibrary || []).map(row => row.Unit).filter(Boolean)]} sx={fieldSx} onChange={converted => setAthleticRows(current => current.map((row, index) => index === i ? converted : row))} />
@@ -1265,37 +1309,37 @@ function QuotationBuilderContent() {
                     </Box>
                     <Box sx={{ gridArea: 'quantity', minWidth: 0 }}>
                       <TextField fullWidth size="small" type="number" label="Quantity" value={r.qty} inputProps={{ min: 0, step: 'any' }} onChange={e => handleRowChange(i, 'qty', e.target.value)} sx={fieldSx} />
-                      {quoteType === 'athletic' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{athleticCalculationLabel(r)}</Typography>}
                     </Box>
-                    <Box sx={{ gridArea: 'rate', minWidth: 0 }}>
-                      <TextField fullWidth size="small" type="number" label="Unit price (₹)" value={r.rateOverride != null && r.rateOverride !== '' ? r.rateOverride : (r.rate ?? '')} inputProps={{ min: 0, step: 'any' }} onChange={e => handleRowChange(i, 'rateOverride', e.target.value)} sx={fieldSx} />
-                    </Box>
-                    <Box sx={{ gridArea: 'amount', minWidth: 0, alignSelf: 'center' }}>
-                      <Typography variant="caption" color="text.secondary">Amount</Typography>
-                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 800, overflowWrap: 'anywhere' }}>₹{money(toNumber(r.qty) * lineRate)}</Typography>
-                    </Box>
-                    <Box sx={{ gridArea: 'position', minWidth: 0 }}>
-                      <QuotationLinePosition index={i} count={rows.length} onMove={moveRowTo} sx={fieldSx} />
-                    </Box>
-                    <Tooltip title="Remove line"><span style={{ gridArea: 'remove', alignSelf: 'center' }}><IconButton aria-label={`Remove line ${i + 1}`} onClick={() => removeRow(i)}><DeleteOutline fontSize="small" /></IconButton></span></Tooltip>
+                    <Box sx={{ gridArea: 'rate', minWidth: 0 }}><TextField fullWidth size="small" type="number" label="Unit price (₹)" value={r.rateOverride != null && r.rateOverride !== '' ? r.rateOverride : (r.rate ?? '')} inputProps={{ min: 0, step: 'any' }} onChange={e => handleRowChange(i, 'rateOverride', e.target.value)} sx={fieldSx} /></Box>
+                    <Box sx={{ gridArea: 'amount', minWidth: 0, alignSelf: 'center' }}><Typography variant="caption" color="text.secondary">Amount</Typography><Typography sx={{ fontSize: '.85rem', fontWeight: 800, overflowWrap: 'anywhere' }}>₹{money(toNumber(r.qty) * lineRate)}</Typography></Box>
+                    <Tooltip title={photo ? 'Change image' : 'Add image'}><Button aria-label={photo ? 'Change image' : 'Add image'} onClick={() => openAthleticImageSelector(i)}
+                      sx={{ gridArea: 'photo', minWidth: 0, px: .5, height: 44, border: '1px solid #dbe3ef', borderRadius: 1, display: 'flex', flexDirection: 'column', lineHeight: 1, fontSize: '.65rem' }}>
+                      {photo ? <Box component="img" src={photo} alt="Item image" sx={{ width: 47, height: 36, objectFit: 'contain' }} /> : <><PictureInPictureAlt fontSize="small" />Photo</>}
+                    </Button></Tooltip>
+                    <Tooltip title="Line details"><IconButton aria-label={`More options for item ${i + 1}`} aria-expanded={expanded} onClick={() => setExpandedLine(expanded ? null : i)} sx={{ gridArea: 'more', alignSelf: 'center' }}><MoreHorizOutlined /></IconButton></Tooltip>
                   </Box>
-                  <Box sx={{ mt: 1.25, pt: 1, borderTop: '1px solid #e6edf5', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
-                    <Button size="small" startIcon={<EditOutlined />} onClick={() => setDescriptionEditor({ rowIndex: i, value: r.descHtml || plainTextToHtml(r.desc) })}>Description</Button>
-                    <Typography variant="caption" sx={{ display: 'block', flex: '1 1 150px', minWidth: 0, color: '#64748b', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{r.desc || 'Add item description'}</Typography>
-                    {quotationImageDisplay(r) && <Box component="img" src={quotationImageDisplay(r)} alt="Item image" sx={{ width: 44, height: 36, objectFit: 'contain', borderRadius: 1 }} />}
-                    <Button size="small" startIcon={<PictureInPictureAlt />} onClick={() => openAthleticImageSelector(i)}>{r.imageUrl && !r.imageRemoved ? 'Change image' : 'Add image'}</Button>
-                    {quoteType === 'athletic' && <>
-                      <Button size="small" startIcon={<CalculateOutlined />} onClick={() => setCalculationEditor({ rowIndex: i, driver: r.qtyEdited ? 'MANUAL' : r.qtyDriver || 'MANUAL', factor: r.qtyEdited || !r.qtyDriver ? r.qty : r.factor })}>Calculation</Button>
-                      <Button size="small" onClick={() => setVolumeCalculatorOpen({ rowIndex: i })}>SQM → CUM</Button>
-                    </>}
-                  </Box>
-                  {specification && r.libraryQtyDriver === 'AREA_X_FACTOR' && <Typography variant="caption" color="text.secondary">Library: {specification.referenceThickness} · Current: {specification.currentThickness}</Typography>}
-                  {specification?.warning && <Typography color="error" variant="caption" component="div">{specification.warning}</Typography>}
-                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 1, mt: 1 }}>
-                    <TextField select size="small" label="Type" value={r.itemType || 'Equipment'} onChange={e => handleRowChange(i, 'itemType', e.target.value)} sx={fieldSx}>{ITEM_TYPE_OPTIONS.map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}</TextField>
-                    {showFreightColumn && <QuotationChargeField label={`Freight for item ${i + 1}`} value={r.freight} onChange={value => handleRowChange(i, 'freight', value)} sx={fieldSx} />}
-                    {showInstallationColumn && <QuotationChargeField label={`Installation for item ${i + 1}`} value={r.installation} onChange={value => handleRowChange(i, 'installation', value)} sx={fieldSx} />}
-                  </Box>
+                  {specification?.warning && <Typography color="error" variant="caption" component="div" sx={{ mt: .5 }}>{specification.warning}</Typography>}
+                  <Collapse in={expanded} unmountOnExit>
+                    <Box sx={{ mt: 1, p: 1.25, bgcolor: '#f8fafc', borderRadius: 1.5, display: 'grid', gap: 1.25 }}>
+                      {r.source !== 'rate-library' && r.itemCode && <QuotationCatalogPicker options={catalogOptions} row={r} label="Change item" disabled={catalogLoading} onSelect={option => chooseCatalogLine(i, option)} sx={fieldSx} />}
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                        <Typography variant="body2" sx={{ flex: '1 1 160px', overflowWrap: 'anywhere' }}>{r.desc || 'No description'}</Typography>
+                        <Button size="small" startIcon={<EditOutlined />} onClick={() => setDescriptionEditor({ rowIndex: i, value: r.descHtml || plainTextToHtml(r.desc) })}>Edit description</Button>
+                      </Box>
+                      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 145px), 1fr))', gap: 1 }}>
+                        <QuotationLinePosition index={i} count={rows.length} onMove={moveRowTo} sx={fieldSx} />
+                        <TextField select size="small" label="Type" value={r.itemType || 'Equipment'} onChange={e => handleRowChange(i, 'itemType', e.target.value)} sx={fieldSx}>{ITEM_TYPE_OPTIONS.map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}</TextField>
+                        {showFreightColumn && <QuotationChargeField label={`Freight for item ${i + 1}`} value={r.freight} onChange={value => handleRowChange(i, 'freight', value)} sx={fieldSx} />}
+                        {showInstallationColumn && <QuotationChargeField label={`Installation for item ${i + 1}`} value={r.installation} onChange={value => handleRowChange(i, 'installation', value)} sx={fieldSx} />}
+                      </Box>
+                      {quoteType === 'athletic' && <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                        <Typography variant="caption">{athleticCalculationLabel(r)}{specification && r.libraryQtyDriver === 'AREA_X_FACTOR' ? ` · Library: ${specification.referenceThickness} · Current: ${specification.currentThickness}` : ''}</Typography>
+                        <Button size="small" startIcon={<CalculateOutlined />} onClick={() => setCalculationEditor({ rowIndex: i, driver: r.qtyEdited ? 'MANUAL' : r.qtyDriver || 'MANUAL', factor: r.qtyEdited || !r.qtyDriver ? r.qty : r.factor })}>Calculation</Button>
+                        <Button size="small" onClick={() => setVolumeCalculatorOpen({ rowIndex: i })}>SQM → CUM</Button>
+                      </Box>}
+                      <Button size="small" color="error" startIcon={<DeleteOutline />} onClick={() => removeRow(i)} sx={{ justifySelf: 'end' }}>Remove line</Button>
+                    </Box>
+                  </Collapse>
                 </Box>;
               })}
             </Box> :             <TableContainer sx={{ mx: 2, mb: 2, width: 'auto', maxHeight: 470, overflowX: 'auto', overflowY: 'auto !important', border: '1px solid #dbe3ef', borderRadius: 2, scrollbarGutter: 'stable' }}>
@@ -1375,7 +1419,7 @@ function QuotationBuilderContent() {
               </Table>
             </TableContainer>}
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', px: 2, py: 1.5, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
-              <Typography sx={{ fontSize: '0.78rem', color: '#64748b' }}>{quoteType === 'athletic' ? 'Athletic scope and defaults remain controlled by the Rate Library. Image references are mapped separately.' : 'Search Equipment BD once to populate each item. Use Position to reorder without dragging.'}</Typography>
+              <Typography sx={{ fontSize: '0.78rem', color: '#64748b' }}>{quoteType === 'athletic' ? 'Athletic scope and defaults remain controlled by the Rate Library. Image references are mapped separately.' : 'Photos, description and rate follow the selected item.'}</Typography>
               <Typography sx={{ fontSize: '0.9rem', fontWeight: 800 }}>Subtotal ₹{money(quoteType === 'athletic' ? athleticTotals.subTotal : totals.subTotal)}</Typography>
             </Box>
           </Paper>}

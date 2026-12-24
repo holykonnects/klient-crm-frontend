@@ -146,3 +146,36 @@ section[aria-label^="Quotation line "] { container-type: inline-size; }
 .quotation-admin table.quotation-admin-table .MuiTableRow-root {
   display: table-row;
 }
+
+/* Default quote sheet keeps only the data needed to build the next line. */
+.quotation-simple-line {
+  display: grid;
+  grid-template-columns: minmax(0, 2.3fr) minmax(76px, .8fr) minmax(76px, .8fr) minmax(98px, 1.05fr) minmax(80px, .95fr) 58px 38px;
+  grid-template-areas: "item unit quantity rate amount photo more";
+  align-items: center;
+  gap: 9px;
+}
+@media (max-width: 1199px) {
+  .quotation-simple-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 58px 38px;
+    grid-template-areas: "item item item photo more" "unit quantity rate amount amount";
+  }
+}
+@container (max-width: 880px) {
+  .quotation-simple-line {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 58px 38px;
+    grid-template-areas: "item item item photo more" "unit quantity rate amount amount";
+  }
+}
+@media (max-width: 600px) {
+  .quotation-simple-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 58px 38px;
+    grid-template-areas: "item item photo more" "unit quantity quantity quantity" "rate amount amount amount";
+  }
+}
+@container (max-width: 450px) {
+  .quotation-simple-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 58px 38px;
+    grid-template-areas: "item item photo more" "unit quantity quantity quantity" "rate amount amount amount";
+  }
+}

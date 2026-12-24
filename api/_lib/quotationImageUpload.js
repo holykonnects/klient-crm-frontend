@@ -1,6 +1,6 @@
 import { DRIVE_FOLDERS } from './crmConfig.js';
 import { uploadDriveFileDetails } from './googleSheets.js';
-import { normalizeQuotationImage } from './quotationImages.js';
+import { normalizeQuotationImage, quotationImageReference } from './quotationImages.js';
 import { createSignedToken } from './sessionAuth.js';
 
 export const MAX_QUOTATION_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -31,4 +31,16 @@ export async function uploadQuotationImage(file, session, { upload = uploadDrive
     imagePreviewUrl: '/api/quotations?action=previewUploadedImage&token=' + encodeURIComponent(token),
     imageName: validated.name,
   };
+}
+
+export function attachQuotationCatalogPreviews(catalog, session, sign = createSignedToken) {
+  if (!session?.sub) return catalog;
+  const tokens = new Map();
+  const entries = Object.fromEntries(Object.entries(catalog?.items || {}).map(([key, items]) => [key, items.map(item => {
+    const ref = quotationImageReference(item.imageUrl);
+    if (!ref?.fileId) return item;
+    if (!tokens.has(ref.fileId)) tokens.set(ref.fileId, sign({ type: 'quotation-upload-preview', fileId: ref.fileId, sub: session.sub }));
+    return { ...item, imagePreviewUrl: '/api/quotations?action=previewUploadedImage&token=' + encodeURIComponent(tokens.get(ref.fileId)) };
+  })]));
+  return { ...catalog, items: entries };
 }

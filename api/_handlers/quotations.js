@@ -12,7 +12,7 @@ import { quotationImageReference, resolveQuotationImages, downloadQuotationImage
 import { footballCatalogueKey, footballCatalogueRates, footballRateIssues } from "../../src/utils/footballRateCatalogue.js";
 import { fieldEventIssues } from "../../src/components/fieldEventPackages.js";
 import { requireSession, verifySignedToken } from "../_lib/sessionAuth.js";
-import { uploadQuotationImage } from "../_lib/quotationImageUpload.js";
+import { uploadQuotationImage, attachQuotationCatalogPreviews } from "../_lib/quotationImageUpload.js";
 
 export const QUOTATION_ENGINE_VERSION = "quotation-v1";
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
@@ -242,7 +242,7 @@ async function getLoginRows() {
   throw lastError;
 }
 
-async function getCatalog() {
+export async function getCatalog() {
   const sheetName = await resolveSheetTitle(
     SHEETS.quotations.referenceSpreadsheetId,
     SHEETS.quotations.equipmentSheetNames
@@ -429,7 +429,16 @@ export default async function handler(req, res) {
         return res.status(200).end(image.body);
       }
       if (action === "getCatalog") {
-        return res.status(200).json(req.query.type === "athletic" ? await getAthleticCatalog() : await getCatalog());
+        const result = req.query.type === "athletic" ? await getAthleticCatalog() : await getCatalog();
+        // Old browser sessions still receive the catalogue; signed previews require a current quotation session.
+        try {
+          const session = requireSession(req);
+          if (canUseQuotation(session.sub, await getLoginRows())) {
+            res.setHeader('Cache-Control', 'private, no-store');
+            return res.status(200).json({ ...result, data: attachQuotationCatalogPreviews(result.data, session) });
+          }
+        } catch (error) { console.warn('Catalogue image previews unavailable', error.message); }
+        return res.status(200).json(result);
       }
       if (action === "getLeadsForUser") return res.status(200).json(await getLeadsForUser(req.query.user));
       if (action === "listQuotes") {

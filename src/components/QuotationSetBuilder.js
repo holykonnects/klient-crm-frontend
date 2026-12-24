@@ -2,7 +2,7 @@ import { sortQuotationOptions } from '../utils/quotationOptionSort';
 import React, { useState, useMemo } from 'react';
 import {
   Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
-  IconButton, InputLabel, MenuItem, Select, TextField, Tooltip, Typography,
+  IconButton, InputLabel, MenuItem, Select, TextField, Tooltip, Typography, Collapse,
 } from '@mui/material';
 import AddCircleOutline from '@mui/icons-material/AddCircleOutline';
 import ContentCopy from '@mui/icons-material/ContentCopy';
@@ -10,6 +10,8 @@ import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import DownloadOutlined from '@mui/icons-material/DownloadOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import ImageSearchOutlined from '@mui/icons-material/ImageSearchOutlined';
+import MoreHorizOutlined from '@mui/icons-material/MoreHorizOutlined';
+import { autoQuotationImage } from '../utils/quotationImageMatch';
 import QuotationRichTextEditor from './QuotationRichTextEditor';
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import QuotationChargeField from './QuotationChargeField';
@@ -43,6 +45,7 @@ export default function QuotationSetBuilder({ sets, onChange, gstPct, onGstChang
   const [templateId, setTemplateId] = useState('');
   const [editor, setEditor] = useState(null);
   const [imageSelector, setImageSelector] = useState(null);
+  const [expandedItem, setExpandedItem] = useState(null);
   const totals = setQuoteTotals(sets, gstPct);
   const catalogOptions = useMemo(() => quotationCatalogOptions(catalog), [catalog]);
 
@@ -61,7 +64,7 @@ export default function QuotationSetBuilder({ sets, onChange, gstPct, onGstChang
   };
 
   const applyTemplate = () => {
-    const next = setsFromTemplate(templateId);
+    const next = setsFromTemplate(templateId).map(set => ({ ...set, items: set.items.map(item => autoQuotationImage(item, catalogOptions)) }));
     if (next.length) onChange([...sets, ...next]);
     setTemplateId('');
   };
@@ -82,7 +85,7 @@ export default function QuotationSetBuilder({ sets, onChange, gstPct, onGstChang
     updateItem(imageSelector.setIndex, imageSelector.itemIndex, {
       imageUrl: selected?.imageUrl || '',
       imageCategory: option?.category || '', imageSubCategory: option?.subCategory || '', imageItemCode: option?.code || '',
-      ...patch,
+      ...patch, imageMappingEdited: true, imageAutoMatched: false,
     });
     setImageSelector(null);
   };
@@ -119,31 +122,45 @@ export default function QuotationSetBuilder({ sets, onChange, gstPct, onGstChang
               <Tooltip title="Remove set"><IconButton size="small" onClick={() => removeSet(setIndex)}><DeleteOutline fontSize="small" /></IconButton></Tooltip>
             </Box>
           </Box>
-          <Box sx={{ display: 'grid', gap: 1.25, p: 1.5 }}>
+          <Box sx={{ mx: 1.5, my: 1.25, border: '1px solid #dbe3ef', borderRadius: 2, overflow: 'hidden' }}>
             {(set.items || []).map((item, itemIndex) => {
               const quantity = itemQuantity(set, item);
-              return <Box key={item.id || itemIndex} sx={{ border: '1px solid #dbe3ef', borderRadius: 2, p: 1.5, minWidth: 0 }}>
-                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr) 84px 36px', sm: 'minmax(0, 1fr) 100px 38px' }, gap: 1 }}>
-                  <TextField fullWidth size="small" label={`Item ${itemIndex + 1}`} value={item.item} onChange={event => updateItem(setIndex, itemIndex, { item: event.target.value })} sx={cellInputSx} />
-                  <QuotationLinePosition index={itemIndex} count={set.items.length} onMove={(from, to) => moveItem(setIndex, from, to)} />
-                  <Tooltip title="Remove line"><IconButton aria-label={`Remove line ${itemIndex + 1}`} onClick={() => updateSet(setIndex, { items: set.items.filter((_, index) => index !== itemIndex) })}><DeleteOutline fontSize="small" /></IconButton></Tooltip>
+              const photo = quotationImageDisplay(item);
+              const key = item.id || `${setIndex}:${itemIndex}`;
+              const expanded = expandedItem === key;
+              return <Box component="section" aria-label={`Quotation line ${itemIndex + 1}`} key={key} sx={{ borderBottom: itemIndex === set.items.length - 1 ? 0 : '1px solid #dbe3ef', p: 1.25, minWidth: 0 }}>
+                <Box className="quotation-simple-line">
+                  <Box sx={{ gridArea: 'item', minWidth: 0, display: 'flex', gap: .75, alignItems: 'center' }}>
+                    <Typography variant="caption" fontWeight={700} color="text.secondary">{itemIndex + 1}.</Typography>
+                    <TextField fullWidth size="small" label="Item" value={item.item}
+                      onChange={event => updateItem(setIndex, itemIndex, { item: event.target.value, ...(item.imageAutoMatched ? { imageUrl: '', imagePreviewUrl: '', imageAutoMatched: false } : {}) })}
+                      onBlur={event => { const next = autoQuotationImage({ ...item, item: event.target.value }, catalogOptions); if (next.imageUrl && next.imageUrl !== item.imageUrl) updateItem(setIndex, itemIndex, next); }} sx={cellInputSx} />
+                  </Box>
+                  <Box sx={{ gridArea: 'unit', minWidth: 0 }}><TextField fullWidth size="small" label="Unit" value={item.unit} onChange={event => updateItem(setIndex, itemIndex, { unit: event.target.value })} sx={cellInputSx} /></Box>
+                  <Box sx={{ gridArea: 'quantity', minWidth: 0 }}><TextField fullWidth size="small" label="Quantity" type="number" value={item.qtyMode === 'factor' ? quantity : item.qty} disabled={item.qtyMode === 'factor'} inputProps={{ min: 0, step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { qty: event.target.value })} sx={cellInputSx} /></Box>
+                  <Box sx={{ gridArea: 'rate', minWidth: 0 }}><TextField fullWidth size="small" label="Unit price (₹)" type="number" value={item.rate} inputProps={{ min: 0, step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { rate: event.target.value })} sx={cellInputSx} /></Box>
+                  <Box sx={{ gridArea: 'amount', minWidth: 0 }}><Typography variant="caption" color="text.secondary">Amount</Typography><Typography sx={{ fontSize: '.85rem', fontWeight: 800, overflowWrap: 'anywhere' }}>₹{money(quantity * (Number(item.rate) || 0))}</Typography></Box>
+                  <Tooltip title={photo ? 'Change image' : 'Add image'}><Button aria-label={photo ? 'Change image' : 'Add image'} onClick={() => setImageSelector({ setIndex, itemIndex })} sx={{ gridArea: 'photo', minWidth: 0, height: 44, px: .5, border: '1px solid #dbe3ef', display: 'flex', flexDirection: 'column', lineHeight: 1, fontSize: '.65rem' }}>
+                    {photo ? <Box component="img" src={photo} alt="Item image" sx={{ width: 47, height: 36, objectFit: 'contain' }} /> : <><ImageSearchOutlined fontSize="small" />Photo</>}
+                  </Button></Tooltip>
+                  <Tooltip title="Line details"><IconButton aria-label={`More options for item ${itemIndex + 1}`} aria-expanded={expanded} onClick={() => setExpandedItem(expanded ? null : key)} sx={{ gridArea: 'more', alignSelf: 'center' }}><MoreHorizOutlined /></IconButton></Tooltip>
                 </Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, my: 1 }}>
-                  <Button size="small" startIcon={<EditOutlined />} onClick={() => setEditor({ setIndex, itemIndex, value: item.descHtml || item.description })}>Description</Button>
-                  <Typography variant="caption" color="text.secondary" sx={{ flex: '1 1 140px', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.description || 'Add description'}</Typography>
-                  {quotationImageDisplay(item) && <Box component="img" src={quotationImageDisplay(item)} alt="Item image" sx={{ width: 45, height: 38, objectFit: 'contain' }} />}
-                  <Button size="small" startIcon={<ImageSearchOutlined />} onClick={() => setImageSelector({ setIndex, itemIndex })}>{item.imageUrl ? 'Change image' : 'Add image'}</Button>
-                </Box>
-                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 125px), 1fr))', gap: 1, alignItems: 'start' }}>
-                  <TextField size="small" label="Unit" value={item.unit} onChange={event => updateItem(setIndex, itemIndex, { unit: event.target.value })} sx={cellInputSx} />
-                  <TextField select size="small" label="Quantity mode" value={item.qtyMode || 'manual'} onChange={event => updateItem(setIndex, itemIndex, { qtyMode: event.target.value })} sx={cellInputSx}><MenuItem value="factor">Base × factor</MenuItem><MenuItem value="manual">Manual</MenuItem></TextField>
-                  {item.qtyMode === 'factor' && <TextField size="small" label="Factor" type="number" value={item.factor} inputProps={{ step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { factor: event.target.value })} sx={cellInputSx} />}
-                  <TextField size="small" label="Quantity" type="number" value={item.qtyMode === 'factor' ? quantity : item.qty} disabled={item.qtyMode === 'factor'} inputProps={{ min: 0, step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { qty: event.target.value })} sx={cellInputSx} />
-                  <TextField size="small" label="Unit price (₹)" type="number" value={item.rate} inputProps={{ min: 0, step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { rate: event.target.value })} sx={cellInputSx} />
-                  <Box><Typography variant="caption" color="text.secondary">Amount</Typography><Typography fontWeight={800}>₹{money(quantity * (Number(item.rate) || 0))}</Typography></Box>
-                  <QuotationChargeField label={`Freight for item ${itemIndex + 1}`} value={item.freight} onChange={value => updateItem(setIndex, itemIndex, { freight: value })} sx={cellInputSx} />
-                  <QuotationChargeField label={`Installation for item ${itemIndex + 1}`} value={item.installation} onChange={value => updateItem(setIndex, itemIndex, { installation: value })} sx={cellInputSx} />
-                </Box>
+                <Collapse in={expanded} unmountOnExit>
+                  <Box sx={{ mt: 1, p: 1.25, bgcolor: '#f8fafc', borderRadius: 1.5, display: 'grid', gap: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                      <Typography variant="body2" sx={{ flex: '1 1 160px', overflowWrap: 'anywhere' }}>{item.description || 'No description'}</Typography>
+                      <Button size="small" startIcon={<EditOutlined />} onClick={() => setEditor({ setIndex, itemIndex, value: item.descHtml || item.description })}>Edit description</Button>
+                    </Box>
+                    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 130px), 1fr))', gap: 1 }}>
+                      <QuotationLinePosition index={itemIndex} count={set.items.length} onMove={(from, to) => { setExpandedItem(null); moveItem(setIndex, from, to); }} />
+                      <TextField select size="small" label="Quantity mode" value={item.qtyMode || 'manual'} onChange={event => updateItem(setIndex, itemIndex, { qtyMode: event.target.value })} sx={cellInputSx}><MenuItem value="factor">Base × factor</MenuItem><MenuItem value="manual">Manual</MenuItem></TextField>
+                      {item.qtyMode === 'factor' && <TextField size="small" label="Factor" type="number" value={item.factor} inputProps={{ step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { factor: event.target.value })} sx={cellInputSx} />}
+                      <QuotationChargeField label={`Freight for item ${itemIndex + 1}`} value={item.freight} onChange={value => updateItem(setIndex, itemIndex, { freight: value })} sx={cellInputSx} />
+                      <QuotationChargeField label={`Installation for item ${itemIndex + 1}`} value={item.installation} onChange={value => updateItem(setIndex, itemIndex, { installation: value })} sx={cellInputSx} />
+                    </Box>
+                    <Button size="small" color="error" startIcon={<DeleteOutline />} sx={{ justifySelf: 'end' }} onClick={() => { setExpandedItem(null); updateSet(setIndex, { items: set.items.filter((_, index) => index !== itemIndex) }); }}>Remove line</Button>
+                  </Box>
+                </Collapse>
               </Box>;
             })}
           </Box>

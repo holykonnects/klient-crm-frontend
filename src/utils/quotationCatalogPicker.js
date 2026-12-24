@@ -15,7 +15,7 @@ export function quotationCatalogOptions(catalog = {}) {
       const title = clean(item.name) && clean(item.name) !== clean(item.code) ? clean(item.name) : clean(item.code);
       options.set(id, { id, category, subCategory, code: item.code, title, item,
         label: title === clean(item.code) ? title : title + ' (' + item.code + ')',
-        search: [title, item.code, category, subCategory].join(' ').toLowerCase() });
+        search: [title, item.code, category, subCategory, item.desc].join(' ').toLowerCase() });
     }
   }
   return sortQuotationOptions([...options.values()], option => option.label + ' ' + option.category + ' ' + option.subCategory);
@@ -33,7 +33,7 @@ export function applyQuotationCatalogItem(row, option) {
   return { ...row, category, subCategory, itemCode: code, unit: item.unit || '',
     rate: Number.isFinite(rate) ? rate : 0, rateOverride: '', itemType: item.itemType || row.itemType || 'Equipment',
     desc: clean(item.desc) ? item.desc : [category, subCategory, code].join(' : '),
-    descHtml: '', imageUrl: item.imageUrl || '', imagePreviewUrl: '', imageName: '', imageRemoved: false };
+    descHtml: '', imageUrl: item.imageUrl || '', imagePreviewUrl: item.imagePreviewUrl || '', imageCategory: category, imageSubCategory: subCategory, imageItemCode: code, imageName: '', imageRemoved: false };
 }
 
 export function isBlankQuotationLine(row) {

@@ -1,5 +1,6 @@
 import accounts from "./_handlers/accounts.js";
 import costing from "./_handlers/costing.js";
+import crmAssistant from "./_handlers/crm-assistant.js";
 import deals from "./_handlers/deals.js";
 import email from "./_handlers/email.js";
 import gas from "./_handlers/gas.js";
@@ -24,6 +25,7 @@ export const config = {
 const handlers = {
   accounts,
   costing,
+  "crm-assistant": crmAssistant,
   deals,
   email,
   gas,

@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom';
 // LeadsTable.js — typing-snappy + Lead ID search + latest-updated sort + optimistic save + live revalidate
 import { HandheldRecordClose, useHandheldRecordModal, recordMenuProps } from './HandheldRecordModal';
 import { ownershipColumns, useOwnershipHistory } from "./OwnershipActions";
@@ -209,6 +210,8 @@ const LeadsTable = () => {
 
   // live search state (deferred + debounced)
   const [searchInput, setSearchInput] = useState('');
+  const assistantLocation = useLocation();
+  useEffect(() => { if (assistantLocation.state?.assistantRecordQuery) setSearchInput(String(assistantLocation.state.assistantRecordQuery)); }, [assistantLocation.key, assistantLocation.state]);
   const deferredSearchInput = useDeferredValue(searchInput);
   const debouncedSearch = useDebouncedValue(deferredSearchInput, 200);
 

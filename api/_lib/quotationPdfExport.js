@@ -323,39 +323,36 @@ function templateRichCell(html, fallback) {
   text = text.trim();
   return { userEnteredValue: { stringValue: text }, textFormatRuns: runs.filter((run) => run.startIndex < text.length) };
 }
-function templateDescriptionLayout(item = {}, columnWidth) {
-  const text = templateRichCell(
-    item.descHtml,
-    item.descOverride || item.description || item.desc,
-  ).userEnteredValue.stringValue;
-  const imageUrl = clean(item.imageUrl);
-  const imageHeight = /^https?:\/\//i.test(imageUrl) && !/^#(?:REF|VALUE|N\/A|ERROR)!?$/i.test(imageUrl) ? 160 : 60;
-  const maximumHeight = 380;
-  let selected = { fontSize: 5, height: maximumHeight, wrappedLines: 1 };
-
-  for (const fontSize of [9, 8, 7, 6, 5]) {
-    const charactersPerLine = Math.max(34, Math.floor(34 * (9 / fontSize)));
-    const wrappedLines = text.split("\n").reduce(
-      (count, line) => count + Math.max(1, Math.ceil(line.length / charactersPerLine)),
-      0,
-    ) || 1;
-    const height = Math.ceil(24 + (wrappedLines * fontSize * 1.7));
-    selected = { fontSize, height: Math.min(maximumHeight, Math.max(60, imageHeight, height)), wrappedLines };
-    if (height <= maximumHeight) break;
-  }
-
-  // Preserve exactly the original row height and the template's Montserrat font.
-  // Use actual column width when available, otherwise the historical width estimate.
-  for (const fontSize of [10, 9, 8, 7, 6, 5]) {
-    const chars = Number.isFinite(columnWidth) && columnWidth > 12
-      ? Math.max(1, Math.floor((columnWidth - 12) / (fontSize * 1.7 * .5)))
-      : Math.max(1, Math.floor(34 * 9 / fontSize));
-    const wrappedLines = text.split("\n").reduce((count, line) => count + Math.max(1, Math.ceil(line.length / chars)), 0);
-    if (Math.ceil(24 + wrappedLines * fontSize * 1.7) <= selected.height) {
-      return { ...selected, fontSize, wrappedLines };
+// Preserve the original page and column geometry. Compensate for fit-to-width
+// print scaling rather than reducing font size to fit long descriptions.
+export function templatePrintTextSize(columnWidths = [], layout = "portrait") {
+  if (columnWidths.length !== 8 || columnWidths.some(width => !Number.isFinite(width) || width <= 0)) return 10;
+  const available = (layout === "landscape" ? 841.89 : 595.28) - 28.8;
+  const originalWidth = columnWidths.reduce((sum, width) => sum + width, 0) * .75;
+  return Math.max(10, Math.ceil(10 / Math.min(1, available / originalWidth)));
+}
+function templateWrappedLines(text, columnWidth, fontSize) {
+  const capacity = Number.isFinite(columnWidth) && columnWidth > 12
+    ? Math.max(1, Math.floor((columnWidth - 12) / (fontSize * .87)))
+    : Math.max(1, Math.floor(34 * 9 / fontSize));
+  return String(text || "").split("\n").reduce((total, line) => {
+    let lines = 1, used = 0;
+    for (const word of line.trim().split(/\s+/).filter(Boolean)) {
+      let length = Array.from(word).length;
+      if (used && used + 1 + length > capacity) { lines++; used = 0; }
+      if (used) used++;
+      while (length > capacity) { lines++; length -= capacity; }
+      used += length;
     }
-  }
-  return selected;
+    return total + lines;
+  }, 0) || 1;
+}
+function templateDescriptionLayout(item = {}, columnWidth, fontSize = 10, itemWidth) {
+  const text = templateRichCell(item.descHtml, item.descOverride || item.description || item.desc).userEnteredValue.stringValue;
+  const imageHeight = quotationImageReference(item.imageUrl) ? 160 : 60;
+  const wrappedLines = templateWrappedLines(text, columnWidth, fontSize);
+  const itemLines = templateWrappedLines(item.displayItem || item.libraryItem || item.itemCode || "", itemWidth, fontSize);
+  return { fontSize, height: Math.max(60, imageHeight, Math.ceil(24 + Math.max(wrappedLines, itemLines) * fontSize * 1.7)), wrappedLines };
 }
 function templateItemRowHeight(item = {}) {
   return templateDescriptionLayout(item).height;
@@ -375,12 +372,14 @@ async function copyNewTemplate(name) {
   throw new Error(`Editable New Template copy could not be created: ${errors.at(-1) || "Google Drive access failed"}`);
 }
 async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions = [], read = googleFetch) {
-  const geometryQuery = new URLSearchParams({ ranges: templateRange("G18:H18"), includeGridData: "true", fields: "sheets(properties(sheetId,title),data(startColumn,columnMetadata(pixelSize)))" });
+  const geometryQuery = new URLSearchParams({ ranges: templateRange("E18:L18"), includeGridData: "true", fields: "sheets(properties(sheetId,title),data(startColumn,columnMetadata(pixelSize)))" });
   const metadata = await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?${geometryQuery}`, {}, auth);
   const template = (metadata.sheets || []).find((entry) => entry.properties?.title === TEMPLATE_SHEET);
   const sheet = template?.properties;
-  const imageWidth = template?.data?.[0]?.columnMetadata?.[0]?.pixelSize;
-  const descriptionWidth = template?.data?.[0]?.columnMetadata?.[1]?.pixelSize;
+  const columnWidths = (template?.data?.[0]?.columnMetadata || []).map(column => column.pixelSize);
+  const itemWidth = columnWidths[1];
+  const imageWidth = columnWidths[2];
+  const descriptionWidth = columnWidths[3];
   if (!sheet) throw new Error(`${TEMPLATE_SHEET} was not found in the editable quotation copy`);
   await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -393,6 +392,8 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
   if (items.length > ITEMS_END_ROW - ITEMS_START_ROW + 1) throw new Error("The editable quotation template supports 53 line items. Split the quotation before export; no items were discarded.");
   if (!items.length) throw new Error("Add at least one complete quotation item before exporting");
   const meta = payload.meta || {};
+  const bodyFontSize = templatePrintTextSize(columnWidths, meta.layout);
+  const itemLayouts = items.map(item => templateDescriptionLayout(item, descriptionWidth, bodyFontSize, itemWidth));
   const pricing = templatePricing(payload);
   const freight = templateCommercials(items, pricing, "freight");
   const installation = templateCommercials(items, pricing, "installation");
@@ -428,7 +429,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     const rate = item.rateOverride !== undefined && item.rateOverride !== "" ? number(item.rateOverride) : number(item.rate);
     data.push({ range: templateRange(`B${row}:N${row}`), values: [[
       item.category || "", item.subCategory || "", item.itemCode || "", index + 1,
-      item.displayItem || item.libraryItem || item.itemCode || "", templateImageFormula(item.imageUrl, { fit: fitTemplatePhoto(imageDimensions[index], imageWidth, templateItemRowHeight(item)) }), "",
+      item.displayItem || item.libraryItem || item.itemCode || "", templateImageFormula(item.imageUrl, { fit: fitTemplatePhoto(imageDimensions[index], imageWidth, Math.min(160, itemLayouts[index].height)) }), "",
       item.unit || "", number(item.qty), rate, `=IF(OR(J${row}="",K${row}=""),"",J${row}*K${row})`,
       item.itemType || "Equipment", number(item.rate),
     ]] });
@@ -449,6 +450,11 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     range: { sheetId: sheet.sheetId, startRowIndex: ITEMS_START_ROW - 1, endRowIndex: ITEMS_START_ROW - 1 + items.length, startColumnIndex: 6, endColumnIndex: 7 },
     cell: { userEnteredFormat: { horizontalAlignment: "CENTER", verticalAlignment: "MIDDLE", padding: { top: 2, bottom: 2, left: 3, right: 3 } } },
     fields: "userEnteredFormat.horizontalAlignment,userEnteredFormat.verticalAlignment,userEnteredFormat.padding",
+  } });
+  requests.push({ repeatCell: {
+    range: { sheetId: sheet.sheetId, startRowIndex: ITEMS_START_ROW - 1, endRowIndex: ITEMS_START_ROW - 1 + items.length, startColumnIndex: 5, endColumnIndex: 6 },
+    cell: { userEnteredFormat: { textFormat: { fontSize: bodyFontSize }, wrapStrategy: "WRAP" } },
+    fields: "userEnteredFormat.textFormat.fontSize,userEnteredFormat.wrapStrategy",
   } });
   [freight, installation].forEach((commercial, index) => {
     const rowIndex = 71 + index;
@@ -476,7 +482,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
   });
   items.forEach((item, index) => {
     const rowIndex = ITEMS_START_ROW - 1 + index;
-    const descriptionLayout = templateDescriptionLayout(item, descriptionWidth);
+    const descriptionLayout = itemLayouts[index];
     const descriptionCell = templateRichCell(item.descHtml, item.descOverride || item.description || item.desc, item);
     requests.push({ updateCells: {
       range: { sheetId: sheet.sheetId, startRowIndex: rowIndex, endRowIndex: rowIndex + 1, startColumnIndex: 7, endColumnIndex: 8 },
@@ -516,8 +522,24 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     range: { sheetId: sheet.sheetId, dimension: "ROWS", startIndex: 79 + terms.length, endIndex: 99 },
     properties: { hiddenByUser: true }, fields: "hiddenByUser",
   } });
+  // Measure actual text wrapping in Sheets after applying rich formatting.
+  // Retain the planned minimum so auto-fit cannot squash an image row.
+  requests.push({ autoResizeDimensions: { dimensions: {
+    sheetId: sheet.sheetId, dimension: "ROWS", startIndex: ITEMS_START_ROW - 1, endIndex: ITEMS_START_ROW - 1 + items.length,
+  } } });
   await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests }),
+  }, auth);
+  const fitQuery = new URLSearchParams({ ranges: templateRange(`E${ITEMS_START_ROW}:E${ITEMS_START_ROW + items.length - 1}`), includeGridData: "true",
+    fields: "sheets(properties(sheetId,title),data(startRow,rowMetadata(pixelSize)))" });
+  const fitted = await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?${fitQuery}`, {}, auth);
+  const measuredRows = fitted.sheets?.find(entry => entry.properties?.sheetId === sheet.sheetId)?.data?.[0]?.rowMetadata || [];
+  const finalHeights = itemLayouts.map((planned, index) => ({ updateDimensionProperties: {
+    range: { sheetId: sheet.sheetId, dimension: "ROWS", startIndex: ITEMS_START_ROW - 1 + index, endIndex: ITEMS_START_ROW + index },
+    properties: { pixelSize: Math.max(planned.height, Number(measuredRows[index]?.pixelSize) || 0) }, fields: "pixelSize",
+  } }));
+  await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests: finalHeights }),
   }, auth);
   return sheet.sheetId;
 }

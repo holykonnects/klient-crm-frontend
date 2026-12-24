@@ -1,5 +1,5 @@
 import { SHEETS } from "../_lib/crmConfig.js";
-import { appendValues, appendedRowNumber, buildRow, getSheetsAuthSubjects, getValues, resolveSheetTitle, rowsToObjects, updateCell } from "../_lib/googleSheets.js";
+import { appendValues, appendedRowNumber, buildRow, getSheetsAuthSubjects, getValues, resolveSheetTitle, rowsToObjects, updateCell, updateValues } from "../_lib/googleSheets.js";
 import { buildQuotationSetWorkbook } from "../_lib/quotationSetExport.js";
 import { exportQuotationToDrive, startQuotationPdfExport, prepareQuotationPdfExport, finishQuotationPdfExport } from "../_lib/quotationPdfExport.js";
 import { readQuotationExportReceipt } from "../_lib/quotationExportReceipt.js";
@@ -9,6 +9,7 @@ import { parseQuotationAdminTable } from "../_lib/quotationAdmin.js";
 import { buildTermsCatalog } from "../_lib/quotationTerms.js";
 import { resolveLeadOwnerIdentity } from "../_lib/leadSourceIdentity.js";
 import { quotationImageReference, resolveQuotationImages } from "../_lib/quotationImages.js";
+import { footballCatalogueKey, footballCatalogueRates, footballRateIssues } from "../../src/utils/footballRateCatalogue.js";
 import { fieldEventIssues } from "../../src/components/fieldEventPackages.js";
 
 export const QUOTATION_ENGINE_VERSION = "quotation-v1";
@@ -22,7 +23,7 @@ const ADMIN_TABLES = {
 };
 
 function clean(value) {
-  return String(value || "").trim();
+  return String(value ?? "").trim();
 }
 
 function normalizeHeader(value) {
@@ -108,6 +109,14 @@ async function saveAdminRow(table, user, submitted) {
   if (!isAdmin(user, loginRows)) { const error = new Error("Admin access is required"); error.status = 403; throw error; }
   const spreadsheetId = tableSpreadsheet(definition);
   const rowNumber = Number(submitted.__rowNumber) || 0;
+  if (table === "rates") {
+    if (!clean(submitted.Item) || !clean(submitted.Scope) || !["yes", "no"].includes(clean(submitted["Include Default"]).toLowerCase())) {
+      const error = new Error("Select Include Default (Yes or No), Scope, and enter an Item name.");
+      error.status = 400;
+      throw error;
+    }
+    submitted = { ...submitted, Item: clean(submitted.Item), System: clean(submitted.System) || "ALL", "Qty Driver": clean(submitted["Qty Driver"]) || "MANUAL" };
+  }
   const failures = [];
   let saved;
   for (const auth of adminSheetAuthCandidates()) {
@@ -118,9 +127,19 @@ async function saveAdminRow(table, user, submitted) {
     try {
       const sheet = await readAdminSheet(spreadsheetId, definition, auth);
       sheetName = sheet.sheetName;
-      headers = parseQuotationAdminTable(sheet.values).headers;
+      const parsed = parseQuotationAdminTable(sheet.values);
+      headers = parsed.headers;
+      if (table === "rates" && footballCatalogueKey(submitted)) {
+        const matches = parsed.rows.filter(row => footballCatalogueKey(row) === footballCatalogueKey(submitted) && row.__rowNumber !== rowNumber);
+        if (matches.length) { const error = new Error("Football item is already mapped in the rate library. Refresh and edit the existing row."); error.status = 409; throw error; }
+      }
       if (!headers.length) throw new Error(`No headers were found in quotation configuration sheet: ${sheetName}`);
       editableHeaders = headers.filter((header) => header && !definition.readOnly.includes(header));
+      if (rowNumber >= 2 && table === "rates") {
+        mutationStarted = true;
+        await updateValues(spreadsheetId, sheetName, rowNumber, buildRow(headers, submitted, { timestampFields: [] }), auth);
+        return { ok: true, created: false, rowNumber, engineVersion: QUOTATION_ENGINE_VERSION };
+      }
       if (rowNumber >= 2) {
         const firstHeader = editableHeaders[0];
         mutationStarted = Boolean(firstHeader);
@@ -134,7 +153,7 @@ async function saveAdminRow(table, user, submitted) {
       break;
     } catch (error) {
       // A lost write response must not cause another append under a different identity.
-      if (mutationStarted && ![401, 403].includes(error.googleStatus)) throw error;
+      if (error.status || (mutationStarted && ![401, 403].includes(error.googleStatus))) throw error;
       failures.push(adminSheetAuthFailure(auth, error));
     }
   }
@@ -153,6 +172,61 @@ async function saveAdminRow(table, user, submitted) {
     await updateCell(spreadsheetId, sheetName, createdRow, concatColumn, `=A${createdRow}&" : "&B${createdRow}&" : "&C${createdRow}`, auth);
   }
   return { ok: true, created: true, rowNumber: createdRow, engineVersion: QUOTATION_ENGINE_VERSION };
+}
+
+async function setRateDefault(user, selection = {}) {
+  if (!isAdmin(user, await getLoginRows())) {
+    const error = new Error("Admin access is required"); error.status = 403; throw error;
+  }
+  if (typeof selection.checked !== "boolean") {
+    const error = new Error("Select or clear the default tick."); error.status = 400; throw error;
+  }
+  const value = selection.checked ? "Yes" : "No";
+  const definition = ADMIN_TABLES.rates;
+  const spreadsheetId = tableSpreadsheet(definition);
+  let candidate;
+  if (!selection.rowNumber && selection.catalogKey) {
+    candidate = footballCatalogueRates((await getCatalog()).data).find(row => row.__catalogKey === selection.catalogKey);
+    if (!candidate) { const error = new Error("Football item is no longer available in Equipment BD. Refresh the library."); error.status = 400; throw error; }
+  }
+  const failures = [];
+  for (const auth of adminSheetAuthCandidates()) {
+    let mutationStarted = false;
+    try {
+      const { sheetName, values } = await readAdminSheet(spreadsheetId, definition, auth);
+      const { headers, rows } = parseQuotationAdminTable(values);
+      const column = headers.indexOf("Include Default") + 1;
+      if (!column) throw new Error("Include Default column is missing.");
+      let row;
+      if (selection.catalogKey) {
+        const matches = rows.filter(entry => footballCatalogueKey(entry) === selection.catalogKey);
+        if (matches.length > 1) { const error = new Error("Duplicate football rate mappings. Resolve them before setting defaults."); error.status = 409; throw error; }
+        row = matches[0];
+      } else {
+        row = rows.find(entry => entry.__rowNumber === Number(selection.rowNumber));
+        if (!row || clean(row.Item) !== clean(selection.item) || clean(row.Scope) !== clean(selection.scope) || clean(row.System) !== clean(selection.system)) {
+          const error = new Error("Rate row changed. Refresh and try again."); error.status = 409; throw error;
+        }
+      }
+      if (row) {
+        mutationStarted = true;
+        await updateCell(spreadsheetId, sheetName, row.__rowNumber, column, value, auth);
+        return { ok: true, rowNumber: row.__rowNumber, checked: selection.checked };
+      }
+      if (!candidate) { const error = new Error("Rate row changed. Refresh and try again."); error.status = 409; throw error; }
+      if (!selection.checked) return { ok: true, checked: false };
+      for (const name of ["Category", "Sub Category", "Item Code", "Item", "Scope", "System", "Qty Driver", "Rate", "Unit", "Thickness/Factor", "Source/Comment", "Description"]) {
+        if (!headers.includes(name)) throw new Error("Rate Library is missing column " + name);
+      }
+      mutationStarted = true;
+      const result = await appendValues(spreadsheetId, sheetName, buildRow(headers, { ...candidate, "Include Default": value }, { timestampFields: [] }), auth);
+      return { ok: true, rowNumber: appendedRowNumber(result), checked: selection.checked };
+    } catch (error) {
+      if (error.status || (mutationStarted && ![401, 403].includes(error.googleStatus))) throw error;
+      failures.push(adminSheetAuthFailure(auth, error));
+    }
+  }
+  throw adminSheetAccessError("rates", spreadsheetId, failures);
 }
 
 async function getLoginRows() {
@@ -190,11 +264,13 @@ async function getCatalog() {
 
     const key = `${category}|||${subCategory}`;
     if (!items[key]) items[key] = [];
+    const rawRate = clean(pick(row, ["Unit Price", "Rate"])).replace(/[,\s₹]/g, "");
     items[key].push({
       code: itemCode,
       name: clean(pick(row, ["Item Definition", "Item Name", "Name"])) || itemCode,
       unit: clean(pick(row, ["Unit"])),
-      rate: Number(clean(pick(row, ["Unit Price", "Rate"])).replace(/[,\s₹]/g, "")) || 0,
+      rate: Number(rawRate) || 0,
+      rateMissing: rawRate === "" || !Number.isFinite(Number(rawRate)) || Number(rawRate) < 0,
       desc: clean(pick(row, ["Description", "Item Definition"])),
       imageUrl: clean(pick(row, ["Images", "ImageURL", "Image URL"])),
       itemType: category === "Flooring" ? "Non Equipment" : "Equipment",
@@ -220,8 +296,7 @@ async function getAthleticCatalog() {
   const ratesSheet = await resolveSheetTitle(spreadsheetId, ["Rate Library"]);
   const presets = rowsToObjects(await getValues(spreadsheetId, presetsSheet))
     .filter((row) => clean(row.Preset));
-  const rateLibrary = rowsToObjects(await getValues(spreadsheetId, ratesSheet))
-    .map((row, index) => ({ ...row, __rowNumber: index + 2 }))
+  const rateLibrary = parseQuotationAdminTable(await getValues(spreadsheetId, ratesSheet)).rows
     .filter((row) => clean(row.Item));
   const listValues = await getValues(spreadsheetId, listsSheet);
   const [headers = [], ...rows] = listValues;
@@ -308,6 +383,10 @@ async function attachQuotationToLead(payload, pdfUrl) {
 }
 
 async function prepareQuotationExport(payload = {}, user, loginRows) {
+  if (payload.quoteType === 'athletic') {
+    const issues = footballRateIssues(payload.items || []);
+    if (issues.length) throw new Error('Football items need review: ' + issues.join(' '));
+  }
   if (payload.quoteType === 'athletic' && payload.athletic?.fieldEvents) {
     const issues = fieldEventIssues(payload.athletic.fieldEvents, payload.items || []);
     if (issues.length) throw new Error(`Field-event export needs review: ${issues.join(' ')}`);
@@ -357,6 +436,7 @@ export default async function handler(req, res) {
     }
     if (req.method === "POST") {
       const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+      if (body.action === "setRateDefault") return res.status(200).json(await setRateDefault(body.user, body.selection));
       if (body.action === "saveAdminRow") return res.status(200).json(await saveAdminRow(clean(body.table), body.user, body.row || {}));
       if (body.action === "saveQuote") {
         try { return res.status(200).json(await saveQuoteRevision(body.user, body.quote || {}, QUOTATION_ENGINE_VERSION)); }

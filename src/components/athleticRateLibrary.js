@@ -1,3 +1,4 @@
+import { footballCatalogueKey } from '../utils/footballRateCatalogue.js';
 const clean = value => String(value ?? '').trim();
 
 const numberValue = value => {
@@ -108,9 +109,22 @@ export function athleticDrainPerimeter(config = {}, presets = []) {
   return numberValue(pick(preset, ['Drain Perimeter'])) || numberValue(config.lengthPerimeter);
 }
 
-export function athleticRateApplies(row, config = {}) {
-  if (!enabled(pick(row, ['Include Default']))) return false;
+export const isFootballFieldScope = scope => normalized(scope) === 'footballfield';
+
+export function athleticRateKey(row, index = 0) {
+  if (row.__catalogKey || footballCatalogueKey(row)) return row.__catalogKey || footballCatalogueKey(row);
+  return `rate-library:${numberValue(row.__rowNumber) || index + 2}:${normalized(pick(row, ['Item']))}`;
+}
+
+export function athleticRowContext(row, context = {}) {
+  if (isFootballFieldScope(row?.scope || row?.Scope)) return { area: context.footballArea || 0, perimeter: context.footballPerimeter || 0 };
+  if (row?.fieldEventId) return { ...context, area: row.fieldEventArea };
+  return context;
+}
+
+export function athleticRateScopeApplies(row, config = {}) {
   const scope = normalized(pick(row, ['Scope']));
+  if (isFootballFieldScope(scope)) return enabled(config.footballField);
   if (scope === 'civil' && normalized(config.civilWorks) !== 'yes') return false;
   if (scope === 'drainage' && normalized(config.drainageWorks) !== 'yes') return false;
   if (scope === 'equipment' && normalized(config.trackEquipment) !== 'yes') return false;
@@ -119,8 +133,23 @@ export function athleticRateApplies(row, config = {}) {
   return !system || system === 'all' || system === normalized(config.surfaceSystem);
 }
 
+export function athleticRateApplies(row, config = {}, index = 0) {
+  return athleticRateScopeApplies(row, config) && (enabled(pick(row, ['Include Default'])) || (config.optionalRateKeys || []).includes(athleticRateKey(row, index)));
+}
+
+export function athleticOptionalRates(rateLibrary = [], config = {}) {
+  return rateLibrary.flatMap((row, index) => !enabled(pick(row, ['Include Default'])) && athleticRateScopeApplies(row, config)
+    ? [{ key: athleticRateKey(row, index), label: clean(pick(row, ['Item'])), scope: clean(pick(row, ['Scope'])) }] : []);
+}
+
 export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context = {}, catalog = {}) {
-  return rateLibrary.filter(row => athleticRateApplies(row, config)).map((libraryRow, index) => {
+  const seenFootball = new Set();
+  return rateLibrary.flatMap((libraryRow, index) => {
+    if (!athleticRateApplies(libraryRow, config, index)) return [];
+    if (libraryRow.__catalogKey) {
+      if (seenFootball.has(libraryRow.__catalogKey)) return [];
+      seenFootball.add(libraryRow.__catalogKey);
+    }
     const category = clean(pick(libraryRow, ['Category', 'Court']));
     const subCategory = clean(pick(libraryRow, ['Sub Category', 'SubCategory', 'Sub-Category']));
     const itemCode = clean(pick(libraryRow, ['Item Code', 'Equipment Item Code', 'Catalog Item']));
@@ -129,11 +158,11 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
     const driver = clean(pick(libraryRow, ['Qty Driver', 'Quantity Driver'])) || 'MANUAL';
     const factorValue = pick(libraryRow, ['Thickness/Factor', 'Factor']);
     const factor = driver.toUpperCase() === 'MANUAL' && numberValue(factorValue) === 0 ? '' : numberValue(factorValue);
-    const qty = athleticQuantity(driver, factor, context);
+    const qty = athleticQuantity(driver, factor, athleticRowContext(libraryRow, context));
     const rowNumber = numberValue(libraryRow.__rowNumber) || index + 2;
-    return {
+    return [{
       source: 'rate-library',
-      libraryKey: `rate-library:${rowNumber}:${normalized(libraryItem)}`,
+      libraryKey: athleticRateKey(libraryRow, index),
       libraryRowNumber: rowNumber,
       libraryItem,
       scope: clean(pick(libraryRow, ['Scope'])),
@@ -149,16 +178,19 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
       category,
       subCategory,
       itemCode,
-      rate: numberValue(pick(libraryRow, ['Rate', 'Unit Price'])),
+      rate: libraryRow.__catalogKey && clean(libraryRow.Rate) === '' ? '' : numberValue(pick(libraryRow, ['Rate', 'Unit Price'])),
+      footballCatalogueItem: Boolean(libraryRow.__catalogKey),
+      footballCatalogueMissing: Boolean(libraryRow.__catalogMissing),
+      footballRateMissing: Boolean(libraryRow.__catalogKey && clean(libraryRow.Rate) === ''),
       rateOverride: '',
       unit: clean(pick(libraryRow, ['Unit'])) || catalogItem?.unit || '',
       desc: clean(pick(libraryRow, ['Description'])) || catalogItem?.desc || libraryItem,
       descHtml: '',
       imageUrl: catalogItem?.imageUrl || clean(pick(libraryRow, ['Images', 'Image URL', 'ImageURL'])),
-      itemType: normalized(pick(libraryRow, ['Scope'])) === 'equipment' ? 'Equipment' : 'Non Equipment',
+      itemType: normalized(pick(libraryRow, ['Scope'])) === 'equipment' || (isFootballFieldScope(pick(libraryRow, ['Scope'])) && catalogItem?.itemType === 'Equipment') ? 'Equipment' : 'Non Equipment',
       freight: clean(pick(libraryRow, ['Freight'])),
       installation: clean(pick(libraryRow, ['Installation'])),
-    };
+    }];
   });
 }
 
@@ -172,11 +204,16 @@ export function reconcileAthleticRows(existingRows = [], generatedRows = [], exc
       ...row,
       ...existing,
       rate: row.rate,
+      scope: row.scope,
+      system: row.system,
       libraryQtyDriver: row.libraryQtyDriver,
       libraryFactor: row.libraryFactor,
       libraryUnit: row.libraryUnit,
       fieldEventArea: row.fieldEventArea,
       fieldEventRateMissing: row.fieldEventRateMissing,
+      footballCatalogueItem: row.footballCatalogueItem,
+      footballCatalogueMissing: row.footballCatalogueMissing,
+      footballRateMissing: row.footballRateMissing,
       qtyDriver: existing.calculationEdited ? existing.qtyDriver : row.qtyDriver,
       factor: existing.calculationEdited ? existing.factor : row.factor,
       imageUrl: existing.imageMappingEdited || existing.imageUrl ? existing.imageUrl : row.imageUrl,
@@ -185,7 +222,7 @@ export function reconcileAthleticRows(existingRows = [], generatedRows = [], exc
       descHtml: existing.descEdited ? existing.descHtml : row.descHtml,
       suggestedQty: row.suggestedQty,
       qty: existing.qtyEdited ? existing.qty : existing.calculationEdited
-        ? athleticQuantity(existing.qtyDriver, existing.factor, row.fieldEventId ? { ...context, area: row.fieldEventArea } : context) : row.qty,
+        ? athleticQuantity(existing.qtyDriver, existing.factor, athleticRowContext(row, context)) : row.qty,
     };
   });
   const defaultsByKey = new Map(defaults.map(row => [row.libraryKey, row]));

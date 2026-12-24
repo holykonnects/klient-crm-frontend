@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAthleticImageMapping, applyAthleticVolume, athleticCalculationLabel, athleticVolume, athleticUnitDepth, convertAthleticUnit, athleticDrainPerimeter, athleticQuantity, athleticRateApplies, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from '../src/components/athleticRateLibrary.js';
+import { applyAthleticImageMapping, applyAthleticVolume, athleticCalculationLabel, athleticVolume, athleticUnitDepth, convertAthleticUnit, updateAthleticCalculation, athleticDrainPerimeter, athleticQuantity, athleticRateApplies, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from '../src/components/athleticRateLibrary.js';
 
 test('library thickness remains available after switching units and refreshing defaults', () => {
   const config = { civilWorks: 'Yes' };
@@ -188,4 +188,27 @@ test('athletic export keeps rate-library and manually described items', () => {
   assert.equal(isExportableQuotationRow({ qty: 1, itemType: 'Equipment' }, 'athletic'), false);
   assert.equal(isExportableQuotationRow({ category: 'Court', subCategory: 'Nets', itemCode: 'HEAV' }, 'standard'), true);
   assert.equal(isExportableQuotationRow({ itemCode: 'HEAV' }, 'standard'), false);
+});
+
+test('football field standard and non-standard rates use separate geometry and selection', async () => {
+  const { athleticOptionalRates, athleticRateKey } = await import('../src/components/athleticRateLibrary.js');
+  const library = [
+    { __rowNumber: 32, 'Include Default': 'Yes', Scope: 'Football Field', System: 'ALL', Item: 'Football turf', Unit: 'SQM', 'Qty Driver': 'AREA', Rate: 100 },
+    { __rowNumber: 33, 'Include Default': 'No', Scope: 'Football Field', System: 'ALL', Item: 'Optional perimeter fencing', Unit: 'RMT', 'Qty Driver': 'PERIMETER', Rate: 200 },
+    { __rowNumber: 34, 'Include Default': 'Yes', Scope: 'Surface', System: 'Full PUR System', Item: 'Running track', Unit: 'SQM', 'Qty Driver': 'AREA', Rate: 300 },
+  ];
+  const context = { area: 2350, perimeter: 300, footballArea: 6561, footballPerimeter: 330 };
+  const disabled = { footballField: 'No', surfaceSystem: 'Full PUR System' };
+  assert.deepEqual(buildAthleticDefaultRows(library, disabled, context).map(row => row.libraryItem), ['Running track']);
+  const config = { ...disabled, footballField: 'Yes' };
+  assert.deepEqual(buildAthleticDefaultRows(library, config, context).map(row => row.qty), [6561, 2350]);
+  assert.deepEqual(athleticOptionalRates(library, config).map(row => row.label), ['Optional perimeter fencing']);
+  const selected = { ...config, optionalRateKeys: [athleticRateKey(library[1])] };
+  const generated = buildAthleticDefaultRows(library, selected, context);
+  assert.deepEqual(generated.map(row => row.qty), [6561, 330, 2350]);
+  const override = updateAthleticCalculation(generated[0], 'AREA_X_FACTOR', 0.2, { area: 6561 });
+  const refreshed = buildAthleticDefaultRows(library, selected, { ...context, footballArea: 6000 });
+  assert.equal(reconcileAthleticRows([override, ...generated.slice(1)], refreshed, [], { ...context, footballArea: 6000 })[0].qty, 1200);
+  assert.equal(buildAthleticDefaultRows(library, selected, { area: 2350 })[0].qty, 0);
+  assert.equal(buildAthleticDefaultRows(library, config, context).some(row => row.libraryRowNumber === 33), false);
 });

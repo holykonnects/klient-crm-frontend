@@ -1,3 +1,4 @@
+import { sortQuotationOptions, quotationItemLabel } from '../utils/quotationOptionSort';
 // src/components/QuotationBuilder.js
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -18,6 +19,7 @@ import EditOutlined from '@mui/icons-material/EditOutlined';
 import ZoomIn from '@mui/icons-material/ZoomIn';
 import ZoomOut from '@mui/icons-material/ZoomOut';
 import RestartAlt from '@mui/icons-material/RestartAlt';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import CalculateOutlined from '@mui/icons-material/CalculateOutlined';
 import MenuBookOutlined from '@mui/icons-material/MenuBookOutlined';
 import ArrowUpward from '@mui/icons-material/ArrowUpward';
@@ -39,17 +41,18 @@ import { athleticTableColumns } from '../utils/athleticTableLayout';
 import './quotation-builder.css';
 import AthleticFieldEventBuilder from './AthleticFieldEventBuilder';
 import { buildFieldEventRows, fieldEventIssues, isFieldEventRate } from './fieldEventPackages';
+import { mergeFootballCatalogueRates, footballRateIssues } from '../utils/footballRateCatalogue';
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { athleticSpecificationDetails } from './athleticSpecificationReference';
 import { itemQuantity, normalizeSets, setQuoteTotals } from './quotationSets';
-import { applyAthleticImageMapping, athleticDrainPerimeter, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
+import { applyAthleticImageMapping, athleticDrainPerimeter, athleticOptionalRates, athleticRowContext, isFootballFieldScope, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
 import { filterQuotationLeads, normalizeQuotationLead, quotationMetaForLead } from '../utils/quotationLeadOptions';
 import { moveQuotationRow, moveQuotationRowTo, quotationDragScrollDelta } from '../utils/quotationRowOrder';
 import QuotationChargeField from './QuotationChargeField';
 import { quotationChargeAmount, quotationCommercialSummary } from '../utils/quotationCommercials';
 import { applyQuotationCommercialSettings, quotationOutputRows } from '../utils/quotationOutput';
 import { applyAthleticVolume, athleticCalculationLabel, updateAthleticCalculation } from './athleticRateLibrary';
-import { readQuotationResponse, runQuotationPdfExport } from '../utils/quotationRequest';
+import { readQuotationResponse, runQuotationPdfExport, fetchQuotationCatalogue } from '../utils/quotationRequest';
 import { refreshQuotationAuthor } from '../utils/quotationAuthor';
 
 const QUOTATION_API_URL = '/api/quotations';
@@ -188,6 +191,8 @@ export default function QuotationBuilder() {
   const [catalog, setCatalog] = useState(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState('');
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const loadedCatalogType = useRef(null);
   const [standardRows, setStandardRows] = useState([{ ...emptyRow }]);
   const [athleticRows, setAthleticRows] = useState([]);
   const [commercialSettings, setCommercialSettings] = useState({});
@@ -224,7 +229,7 @@ export default function QuotationBuilder() {
   const [athletic, setAthletic] = useState({
     preset: '400m - 8 lane benchmark', surfaceSystem: 'Full PUR System',
     areaMethod: 'Preset benchmark area', civilWorks: 'Yes', drainageWorks: 'Yes',
-    trackEquipment: 'No', installation: 'Inclusive', lengthPerimeter: '', breadth: '',
+    trackEquipment: 'No', footballField: 'No', footballArea: '', footballPerimeter: '', optionalRateKeys: [], installation: 'Inclusive', lengthPerimeter: '', breadth: '',
     laneWidth: 1.22, laneQuantity: '', manualArea: '', quotedSurfaceArea: '', drainPerimeter: '',
     gstPct: 18, discountPct: 0, freightAmount: 0, certificationAmount: 0,
     validityDays: 30, paymentTerms: '50% advance; balance as agreed'
@@ -275,20 +280,33 @@ export default function QuotationBuilder() {
     return () => window.removeEventListener('dragover', autoScroll);
   }, [draggedRowIndex]);
 
-  // Load catalog
+  // Returning from Administration (or explicitly refreshing) must reload
+  // Equipment BD and the athletic rate library without resetting the quote.
+  // Keep last successful data on same-type refresh and ignore stale requests.
   useEffect(() => {
-    (async () => {
-      setCatalogLoading(true);
-      setCatalogError('');
-      setCatalog(null);
-      const j = await fetchJSON(`${QUOTATION_API_URL}?action=getCatalog&type=${quoteType}`);
-      if (!j.ok) throw new Error(j.error || 'Quotation catalogue could not be loaded');
-      setCatalog(j.data);
-    })().catch(err => {
-      console.error(err);
-      setCatalogError(err.message || 'Quotation catalogue could not be loaded');
-    }).finally(() => setCatalogLoading(false));
-  }, [quoteType]);
+    if (adminOpen) return undefined;
+    const controller = new AbortController();
+    let active = true;
+    setCatalogLoading(true);
+    setCatalogError('');
+    if (loadedCatalogType.current !== quoteType) setCatalog(null);
+    fetchQuotationCatalogue(QUOTATION_API_URL, quoteType, { signal: controller.signal })
+      .then(data => {
+        if (!active) return;
+        loadedCatalogType.current = quoteType;
+        setCatalog(data);
+      })
+      .catch(err => {
+        if (!active || err.name === 'AbortError') return;
+        console.error(err);
+        setCatalogError(err.message || 'Quotation catalogue could not be loaded');
+      })
+      .finally(() => { if (active) setCatalogLoading(false); });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [quoteType, adminOpen, catalogRevision]);
 
   // Load leads
   useEffect(() => {
@@ -357,9 +375,9 @@ export default function QuotationBuilder() {
   const athleticTotals = useMemo(() => calculateItemTotals(rows, athleticPricing), [rows, athleticPricing]);
   const projectSetTotals = useMemo(() => setQuoteTotals(quotationSets, setGstPct), [quotationSets, setGstPct]);
 
-  const subCatsFor = (cat) => catalog?.subcategories?.[cat] || [];
-  const itemsFor = (cat, sub) => (catalog?.items?.[`${cat}|||${sub}`]) || [];
-  const tcOptions = catalog?.tcOptions?.length ? catalog.tcOptions : TC_FALLBACK_OPTIONS;
+  const subCatsFor = (cat) => sortQuotationOptions(catalog?.subcategories?.[cat] || []);
+  const itemsFor = (cat, sub) => sortQuotationOptions(catalog?.items?.[`${cat}|||${sub}`] || [], quotationItemLabel);
+  const tcOptions = sortQuotationOptions(catalog?.tcOptions?.length ? catalog.tcOptions : TC_FALLBACK_OPTIONS);
   const sourceTerms = catalog?.tcTerms?.[meta.tcType] || [];
   const selectedTerms = Object.prototype.hasOwnProperty.call(termsByType, meta.tcType)
     ? termsByType[meta.tcType]
@@ -435,18 +453,22 @@ export default function QuotationBuilder() {
     [athletic, catalog?.presets]
   );
 
+  const baseRateLibrary = useMemo(() => mergeFootballCatalogueRates((catalog?.rateLibrary || []).filter(row => !isFieldEventRate(row)), catalog || {}), [catalog]);
+  const optionalRates = useMemo(() => athleticOptionalRates(baseRateLibrary, athletic), [baseRateLibrary, athletic]);
+  const athleticContext = useMemo(() => ({ area: quotedSurfaceArea, perimeter: effectiveDrainPerimeter, footballArea: athletic.footballArea, footballPerimeter: athletic.footballPerimeter }), [quotedSurfaceArea, effectiveDrainPerimeter, athletic.footballArea, athletic.footballPerimeter]);
   const generatedAthleticDefaults = useMemo(() => [...buildAthleticDefaultRows(
-    (catalog?.rateLibrary || []).filter(row => !isFieldEventRate(row)),
+    baseRateLibrary,
     athletic,
-    { area: quotedSurfaceArea, perimeter: effectiveDrainPerimeter },
+    athleticContext,
     catalog || {}
-  ), ...buildFieldEventRows(athletic.fieldEvents || {}, catalog?.rateLibrary || [], catalog || {})], [athletic, catalog, effectiveDrainPerimeter, quotedSurfaceArea]);
+  ), ...buildFieldEventRows(athletic.fieldEvents || {}, catalog?.rateLibrary || [], catalog || {})], [athletic, catalog, baseRateLibrary, athleticContext]);
   const eventIssues = quoteType === 'athletic' ? fieldEventIssues(athletic.fieldEvents || {}, athleticRows) : [];
+  const footballIssues = quoteType === 'athletic' ? footballRateIssues(athleticRows) : [];
 
   useEffect(() => {
     if (quoteType !== 'athletic' || !manageAthleticDefaults || !catalog?.rateLibrary) return;
-    setAthleticRows(current => reconcileAthleticRows(current, generatedAthleticDefaults, excludedAthleticLibraryKeys, { area: quotedSurfaceArea, perimeter: effectiveDrainPerimeter }));
-  }, [catalog?.rateLibrary, excludedAthleticLibraryKeys, generatedAthleticDefaults, manageAthleticDefaults, quoteType, quotedSurfaceArea, effectiveDrainPerimeter]);
+    setAthleticRows(current => reconcileAthleticRows(current, generatedAthleticDefaults, excludedAthleticLibraryKeys, athleticContext));
+  }, [catalog?.rateLibrary, excludedAthleticLibraryKeys, generatedAthleticDefaults, manageAthleticDefaults, quoteType, athleticContext]);
 
   const handleRowChange = (i, field, value) => {
     setRows(prev => {
@@ -514,7 +536,7 @@ export default function QuotationBuilder() {
   const restoreAthleticDefaults = () => {
     setExcludedAthleticLibraryKeys([]);
     setManageAthleticDefaults(true);
-    setAthleticRows(current => reconcileAthleticRows(current, generatedAthleticDefaults, []));
+    setAthleticRows(current => reconcileAthleticRows(current, generatedAthleticDefaults, [], athleticContext));
   };
 
   const openAthleticImageSelector = (rowIndex, row) => setImageSelector({
@@ -571,6 +593,9 @@ export default function QuotationBuilder() {
         source: r.source || 'manual',
         fieldEventId: r.fieldEventId,
         fieldEventRateMissing: r.fieldEventRateMissing,
+        footballCatalogueItem: r.footballCatalogueItem,
+        footballCatalogueMissing: r.footballCatalogueMissing,
+        footballRateMissing: r.footballRateMissing,
         libraryKey: r.libraryKey,
         libraryUnit: r.libraryUnit,
         qtyDriver: r.qtyDriver || '',
@@ -664,7 +689,7 @@ export default function QuotationBuilder() {
     setQuoteType(draftQuoteType);
     setMeta(current => ({ ...current, ...draftMeta }));
     setPricing(current => ({ ...current, ...(payload.pricing || {}) }));
-    setAthletic(current => ({ ...current, ...(payload.athletic || {}) }));
+    setAthletic(current => ({ ...current, footballField: 'No', footballArea: '', footballPerimeter: '', optionalRateKeys: [], ...(payload.athletic || {}) }));
     setCommercialSettings(payload.builderState?.commercialSettings || {});
     setAthleticCommercialSettings(payload.builderState?.athleticCommercialSettings || {});
     setQuotationSets(normalizeSets(payload.setQuotation?.sets || []));
@@ -726,7 +751,7 @@ export default function QuotationBuilder() {
 
   const exportPdf = async () => {
     if (!canUseQuotation) { alert('You do not have access to Quotation Builder.'); return; }
-    if (eventIssues.length) { alert(eventIssues.join('\n')); return; }
+    if (eventIssues.length || footballIssues.length) { alert([...eventIssues, ...footballIssues].join('\n')); return; }
     if (quoteType === 'project-set' && !quotationSets.some(set => (set.items || []).length)) {
       alert('Add at least one project set before exporting.');
       return;
@@ -809,14 +834,17 @@ export default function QuotationBuilder() {
         </Box>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           {user?.role === 'Admin' && <Button variant="outlined" onClick={() => setAdminOpen(true)} sx={{ borderRadius: 1.5 }}>Manage Quote Data</Button>}
+          <Tooltip title="Reload Equipment BD and quote configuration without clearing the draft">
+            <span><IconButton aria-label="Refresh quotation catalogue" disabled={catalogLoading} onClick={() => setCatalogRevision(value => value + 1)} sx={{ border: '1px solid #cbd5e1', borderRadius: 1.5 }}><RefreshIcon /></IconButton></span>
+          </Tooltip>
           <Tooltip title="Open saved quotation revisions"><Button variant="outlined" startIcon={<FolderOpen />} onClick={() => setDraftsOpen(true)} sx={{ borderRadius: 1.5 }}>Saved Quotes</Button></Tooltip>
           <Tooltip title="Save a new quotation revision"><Button variant="outlined" startIcon={<SaveOutlined />} onClick={() => saveDraft()} sx={{ borderRadius: 1.5 }}>Save Draft</Button></Tooltip>
           <FormControl size="small" sx={{ minWidth: 230, ...fieldSx }}>
             <InputLabel>Quotation Type</InputLabel>
             <Select value={quoteType} label="Quotation Type" onChange={e => handleQuoteTypeChange(e.target.value)} sx={selectSx}>
-              <MenuItem value="standard">Standard Sports / Equipment</MenuItem>
               <MenuItem value="athletic">Athletic Track / Automatic BOQ</MenuItem>
               <MenuItem value="project-set">Project BOQ / Multiple Sets</MenuItem>
+              <MenuItem value="standard">Standard Sports / Equipment</MenuItem>
             </Select>
           </FormControl>
           {lastExport && isHttpUrl(lastExport.url) && (
@@ -898,7 +926,7 @@ export default function QuotationBuilder() {
                   fullWidth
                   autoHighlight
                   openOnFocus
-                  options={leadOptions}
+                  options={sortQuotationOptions(leadOptions, option => normalizeQuotationLead(option).company || normalizeQuotationLead(option).contactName || normalizeQuotationLead(option).display)}
                   value={selectedLead}
                   loading={leadLookupLoading}
                   filterOptions={(options, state) => filterQuotationLeads(options, state.inputValue)}
@@ -963,8 +991,8 @@ export default function QuotationBuilder() {
                 <FormControl fullWidth size="small" sx={fieldSx}>
                   <InputLabel>PDF Layout</InputLabel>
                   <Select value={meta.layout} label="PDF Layout" onChange={e => setMeta(m => ({ ...m, layout: e.target.value }))} sx={selectSx}>
-                    <MenuItem value="portrait">Portrait</MenuItem>
                     <MenuItem value="landscape">Landscape</MenuItem>
+                    <MenuItem value="portrait">Portrait</MenuItem>
                   </Select>
                 </FormControl>
               </Grid>
@@ -1055,6 +1083,7 @@ export default function QuotationBuilder() {
                   ['areaMethod', 'Area Calculation Method', catalog?.lists?.['Area Calculation Methods'] || []],
                   ['civilWorks', 'Civil Base Works', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
                   ['drainageWorks', 'Drainage Works', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
+                  ['footballField', 'Include Football Field Items', ['Yes', 'No']],
                   ['trackEquipment', 'Track Equipment', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
                   ['installation', 'Installation', catalog?.lists?.Installation || ['Inclusive', 'Extra']],
                 ].map(([key, label, options]) => (
@@ -1062,7 +1091,7 @@ export default function QuotationBuilder() {
                     <FormControl fullWidth size="medium" sx={fieldSx}>
                       <InputLabel>{label}</InputLabel>
                       <Select value={athletic[key]} label={label} onChange={e => setAthletic(a => ({ ...a, [key]: e.target.value }))} sx={selectSx}>
-                        {options.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+                        {sortQuotationOptions(options).map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
                       </Select>
                     </FormControl>
                   </Grid>
@@ -1071,7 +1100,7 @@ export default function QuotationBuilder() {
                   <FormControl fullWidth size="medium" sx={fieldSx}>
                     <InputLabel>Preset / Benchmark</InputLabel>
                     <Select value={athletic.preset} label="Preset / Benchmark" onChange={e => handleAthleticPreset(e.target.value)} sx={selectSx}>
-                      {(catalog?.lists?.['Preset / Benchmark'] || []).map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+                      {sortQuotationOptions(catalog?.lists?.['Preset / Benchmark'] || []).map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
                     </Select>
                   </FormControl>
                 </Grid>
@@ -1134,6 +1163,23 @@ export default function QuotationBuilder() {
                 </Button>
               </Box>
             </Box>
+            {quoteType === 'athletic' && athletic.footballField === 'Yes' && !catalogLoading && !catalogError && !baseRateLibrary.some(row => isFootballFieldScope(row.Scope)) &&
+              <Alert severity="info" sx={{ mx: 2, mb: 2 }}>No Football Field rates have been configured. Add them in the Athletic Rate Library.</Alert>}
+            {quoteType === 'athletic' && footballIssues.length > 0 && <Alert severity="warning" sx={{ mx: 2, mb: 2 }}>
+              Football items need review before export: {footballIssues.join(' ')}
+            </Alert>}
+            {quoteType === 'athletic' && optionalRates.length > 0 && <Box sx={{ px: 2, pb: 2 }}>
+              <Autocomplete multiple size="small" options={sortQuotationOptions(optionalRates, option => `${option.scope} — ${option.label}`)}
+                value={optionalRates.filter(option => (athletic.optionalRateKeys || []).includes(option.key) && !excludedAthleticLibraryKeys.includes(option.key))}
+                isOptionEqualToValue={(option, value) => option.key === value.key}
+                getOptionLabel={option => `${option.scope} — ${option.label}`}
+                onChange={(_, selected) => {
+                  const keys = selected.map(option => option.key);
+                  setExcludedAthleticLibraryKeys(current => current.filter(key => !keys.includes(key)));
+                  setAthletic(current => ({ ...current, optionalRateKeys: [...new Set([...(current.optionalRateKeys || []).filter(key => !optionalRates.some(option => option.key === key)), ...keys])] }));
+                }}
+                renderInput={params => <TextField {...params} label="Add non-standard rate library items" placeholder="Search optional items" />} />
+            </Box>}
             {catalogLoading && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, pb: 2 }}><CircularProgress size={16} /><Typography variant="body2">Loading Equipment BD…</Typography></Box>}
             {catalogError && <Alert severity="error" sx={{ mx: 2, mb: 2 }}>{catalogError}</Alert>}
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, px: 2, pb: 2 }}>
@@ -1144,7 +1190,7 @@ export default function QuotationBuilder() {
                 return <Box key={field} sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                   <FormControlLabel label={label} control={<Switch checked={setting.enabled !== false} onChange={event => update({ enabled: event.target.checked })} />} />
                   <TextField select size="small" label={`${label} mode`} value={setting.mode || 'per-item'} disabled={setting.enabled === false} onChange={event => update({ mode: event.target.value })} sx={{ minWidth: 150 }}>
-                    <MenuItem value="per-item">Per item</MenuItem><MenuItem value="all">All items</MenuItem>
+                    <MenuItem value="all">All items</MenuItem><MenuItem value="per-item">Per item</MenuItem>
                   </TextField>
                   {setting.mode === 'all' && <Box sx={{ minWidth: 180, flex: 1 }}><QuotationChargeField label={`${label} per item`} disabled={setting.enabled === false} value={setting.value ?? 'Included'} onChange={value => update({ value })} sx={fieldSx} /></Box>}
                 </Box>;
@@ -1200,7 +1246,7 @@ export default function QuotationBuilder() {
                       </Box></TableCell>
                       <TableCell>{r.source === 'rate-library'
                         ? <Box sx={{ minHeight: 42, display: 'flex', alignItems: 'center' }}><Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: '#334155' }}>{r.scope || 'Athletic'}</Typography></Box>
-                        : <FormControl fullWidth size="small"><Select value={r.category} displayEmpty disabled={catalogLoading} onChange={e => handleRowChange(i, 'category', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{(catalog?.categories || []).map(c => <MenuItem key={c} value={c}>{c}</MenuItem>)}</Select></FormControl>}</TableCell>
+                        : <FormControl fullWidth size="small"><Select value={r.category} displayEmpty disabled={catalogLoading} onChange={e => handleRowChange(i, 'category', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{sortQuotationOptions(catalog?.categories || []).map(c => <MenuItem key={c} value={c}>{c}</MenuItem>)}</Select></FormControl>}</TableCell>
                       <TableCell>{r.source === 'rate-library'
                         ? <Box sx={{ minHeight: 42, display: 'flex', alignItems: 'center' }}><Typography sx={{ fontSize: '0.76rem', color: '#475569' }}>{r.system || 'ALL'}</Typography></Box>
                         : <FormControl fullWidth size="small"><Select value={r.subCategory} displayEmpty disabled={!r.category} onChange={e => handleRowChange(i, 'subCategory', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{subcats.map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}</Select></FormControl>}</TableCell>
@@ -1208,7 +1254,7 @@ export default function QuotationBuilder() {
                         {r.source === 'rate-library'
                           ? <Box sx={{ minHeight: 42, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}><Typography sx={{ fontSize: '0.76rem', lineHeight: 1.35, fontWeight: 700, color: '#334155' }}>{r.libraryItem}</Typography>
                             {r.itemCode && <Typography sx={{ mt: 0.45, fontSize: '0.65rem', color: '#64748b' }}>Image reference: {r.itemCode}</Typography>}</Box>
-                          : <FormControl fullWidth size="small"><Select value={r.itemCode} displayEmpty disabled={!r.subCategory} onChange={e => handleRowChange(i, 'itemCode', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{items.map(it => <MenuItem key={it.code} value={it.code}>{it.name && it.name !== it.code ? `${it.code} — ${it.name}` : it.code}</MenuItem>)}</Select></FormControl>}
+                          : <FormControl fullWidth size="small"><Select value={r.itemCode} displayEmpty disabled={!r.subCategory} onChange={e => handleRowChange(i, 'itemCode', e.target.value)} sx={selectSx}><MenuItem value=""><em>Choose</em></MenuItem>{items.map(it => <MenuItem key={it.code} value={it.code}>{quotationItemLabel(it)}</MenuItem>)}</Select></FormControl>}
                       </TableCell>
                       <TableCell>{r.source === 'rate-library'
                         ? <Box sx={{ minHeight: 42, display: 'flex', alignItems: 'center' }}>
@@ -1231,7 +1277,7 @@ export default function QuotationBuilder() {
                       {quoteType !== 'athletic' && showFreightColumn && <TableCell><QuotationChargeField label={`Freight for item ${i + 1}`} value={r.freight} onChange={value => handleRowChange(i, 'freight', value)} sx={fieldSx} /></TableCell>}
                       {quoteType !== 'athletic' && showInstallationColumn && <TableCell><QuotationChargeField label={`Installation for item ${i + 1}`} value={r.installation} onChange={value => handleRowChange(i, 'installation', value)} sx={fieldSx} /></TableCell>}
                       <TableCell data-column="unit">{quoteType === 'athletic'
-                        ? <AthleticUnitField row={athleticRows[i]} quotedArea={quotedSurfaceArea} options={[...(catalog?.lists?.Units || catalog?.lists?.Unit || []), ...(catalog?.rateLibrary || []).map(row => row.Unit).filter(Boolean)]} sx={fieldSx} onChange={converted => setAthleticRows(current => current.map((row, index) => index === i ? converted : row))} />
+                        ? <AthleticUnitField row={athleticRows[i]} quotedArea={athleticRowContext(athleticRows[i], athleticContext).area} options={[...(catalog?.lists?.Units || catalog?.lists?.Unit || []), ...(catalog?.rateLibrary || []).map(row => row.Unit).filter(Boolean)]} sx={fieldSx} onChange={converted => setAthleticRows(current => current.map((row, index) => index === i ? converted : row))} />
                         : <TextField fullWidth size="small" value={r.unit || ''} onChange={e => handleRowChange(i, 'unit', e.target.value)} sx={fieldSx} />}</TableCell>
                       <TableCell><TextField fullWidth size="small" type="number" value={r.qty} inputProps={{ min: 0, step: 'any' }} onChange={e => handleRowChange(i, 'qty', e.target.value)} helperText={quoteType === 'athletic' ? athleticCalculationLabel(r) : r.qtyEdited ? 'Manual quantity' : r.qtyDriver || ''} sx={fieldSx} />
                         {specification && r.libraryQtyDriver === 'AREA_X_FACTOR' && <Typography variant="caption" component="div" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>Library: {specification.referenceThickness}<br />Current: {specification.currentThickness}</Typography>}
@@ -1295,7 +1341,7 @@ export default function QuotationBuilder() {
       </Grid>
       {specificationReferenceOpen && <QuotationSpecificationReference rows={athleticRows} onClose={() => setSpecificationReferenceOpen(false)} />}
       {volumeCalculatorOpen && quoteType === 'athletic' && <AthleticVolumeCalculator
-        rows={athleticRows} rowIndex={volumeCalculatorOpen.rowIndex} quotedArea={quotedSurfaceArea} onClose={() => setVolumeCalculatorOpen(false)}
+        rows={athleticRows} rowIndex={volumeCalculatorOpen.rowIndex} quotedArea={athleticRowContext(athleticRows[volumeCalculatorOpen.rowIndex], athleticContext).area} onClose={() => setVolumeCalculatorOpen(false)}
         onApply={(rowIndex, conversion) => setAthleticRows(current => current.map((row, index) =>
           index === rowIndex ? applyAthleticVolume(row, conversion) : row))} />}
       <QuotationDraftsDialog
@@ -1308,15 +1354,15 @@ export default function QuotationBuilder() {
       <Dialog open={Boolean(calculationEditor)} onClose={(event, reason) => { if (reason !== 'backdropClick') setCalculationEditor(null); }} fullWidth maxWidth="sm" disableEscapeKeyDown>
         <DialogTitle>Quantity Calculation</DialogTitle>
         <DialogContent dividers sx={{ display: 'grid', gap: 2 }}>
-          {calculationEditor && <AthleticItemContext row={athleticRows[calculationEditor.rowIndex]} quotedArea={quotedSurfaceArea} />}
+          {calculationEditor && <AthleticItemContext row={athleticRows[calculationEditor.rowIndex]} quotedArea={athleticRowContext(athleticRows[calculationEditor.rowIndex], athleticContext).area} />}
           <TextField select fullWidth label="Calculation basis" value={calculationEditor?.driver || 'MANUAL'} onChange={event => setCalculationEditor(current => ({ ...current, driver: event.target.value }))}>
-            {[['AREA', 'Surface area'], ['AREA_X_FACTOR', 'Surface area × depth / factor'], ['PERIMETER', 'Drain perimeter'], ['PERIMETER_X_FACTOR', 'Drain perimeter × section / factor'], ['MANUAL', 'Manual quantity']].map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+            {sortQuotationOptions([['AREA', 'Surface area'], ['AREA_X_FACTOR', 'Surface area × depth / factor'], ['PERIMETER', 'Drain perimeter'], ['PERIMETER_X_FACTOR', 'Drain perimeter × section / factor'], ['MANUAL', 'Manual quantity']], entry => entry[1]).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
           </TextField>
           {['AREA_X_FACTOR', 'PERIMETER_X_FACTOR', 'MANUAL'].includes(calculationEditor?.driver) && <TextField fullWidth type="number" label={calculationEditor?.driver === 'MANUAL' ? 'Quantity' : 'Depth (metres) / factor'} value={calculationEditor?.factor ?? ''} inputProps={{ min: 0, step: 'any' }} onChange={event => setCalculationEditor(current => ({ ...current, factor: event.target.value }))} />}
         </DialogContent>
         <DialogActions><Button onClick={() => setCalculationEditor(null)}>Cancel</Button><Button variant="contained" onClick={() => {
           const edit = calculationEditor;
-          if (edit) setAthleticRows(current => current.map((row, index) => index === edit.rowIndex ? updateAthleticCalculation(row, edit.driver, edit.factor, { area: quotedSurfaceArea, perimeter: effectiveDrainPerimeter }) : row));
+          if (edit) setAthleticRows(current => current.map((row, index) => index === edit.rowIndex ? updateAthleticCalculation(row, edit.driver, edit.factor, athleticRowContext(row, athleticContext)) : row));
           setCalculationEditor(null);
         }}>Apply</Button></DialogActions>
       </Dialog>
@@ -1339,9 +1385,9 @@ export default function QuotationBuilder() {
         <DialogContent dividers>
           <Typography sx={{ mb: 2, fontSize: '0.78rem', color: '#64748b' }}>This mapping changes only the image reference. The athletic scope, system, description, quantity calculation, unit and rate remain unchanged.</Typography>
           <Grid container spacing={2}>
-            <Grid item xs={12}><FormControl fullWidth><InputLabel>Category</InputLabel><Select label="Category" value={imageSelector?.category || ''} onChange={event => updateImageSelector('category', event.target.value)}>{(catalog?.categories || []).map(category => <MenuItem key={category} value={category}>{category}</MenuItem>)}</Select></FormControl></Grid>
+            <Grid item xs={12}><FormControl fullWidth><InputLabel>Category</InputLabel><Select label="Category" value={imageSelector?.category || ''} onChange={event => updateImageSelector('category', event.target.value)}>{sortQuotationOptions(catalog?.categories || []).map(category => <MenuItem key={category} value={category}>{category}</MenuItem>)}</Select></FormControl></Grid>
             <Grid item xs={12}><FormControl fullWidth disabled={!imageSelector?.category}><InputLabel>Sub Category</InputLabel><Select label="Sub Category" value={imageSelector?.subCategory || ''} onChange={event => updateImageSelector('subCategory', event.target.value)}>{subCatsFor(imageSelector?.category).map(subCategory => <MenuItem key={subCategory} value={subCategory}>{subCategory}</MenuItem>)}</Select></FormControl></Grid>
-            <Grid item xs={12}><FormControl fullWidth disabled={!imageSelector?.subCategory}><InputLabel>Item Code / Image</InputLabel><Select label="Item Code / Image" value={imageSelector?.itemCode || ''} onChange={event => updateImageSelector('itemCode', event.target.value)}>{itemsFor(imageSelector?.category, imageSelector?.subCategory).map(item => <MenuItem key={item.code} value={item.code}>{item.name && item.name !== item.code ? `${item.code} — ${item.name}` : item.code}</MenuItem>)}</Select></FormControl></Grid>
+            <Grid item xs={12}><FormControl fullWidth disabled={!imageSelector?.subCategory}><InputLabel>Item Code / Image</InputLabel><Select label="Item Code / Image" value={imageSelector?.itemCode || ''} onChange={event => updateImageSelector('itemCode', event.target.value)}>{itemsFor(imageSelector?.category, imageSelector?.subCategory).map(item => <MenuItem key={item.code} value={item.code}>{quotationItemLabel(item)}</MenuItem>)}</Select></FormControl></Grid>
           </Grid>
         </DialogContent>
         <DialogActions>

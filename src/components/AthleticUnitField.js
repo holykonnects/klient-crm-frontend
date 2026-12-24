@@ -1,3 +1,4 @@
+import { sortQuotationOptions } from '../utils/quotationOptionSort';
 import React, { useState } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from '@mui/material';
 import { athleticVolume, convertAthleticUnit } from './athleticRateLibrary';
@@ -25,7 +26,7 @@ export default function AthleticUnitField({ row, quotedArea, options = [], onCha
       helperText={row.unitEdited ? 'Rate unchanged' : undefined}
       onChange={event => commit(event.target.value)}>
       <MenuItem value="" disabled>Select unit</MenuItem>
-      {units.map(unit => <MenuItem key={unit} value={unit}>{unitNames[unit] ? `${unit} - ${unitNames[unit]}` : unit}</MenuItem>)}
+      {sortQuotationOptions(units).map(unit => <MenuItem key={unit} value={unit}>{unitNames[unit] ? `${unit} - ${unitNames[unit]}` : unit}</MenuItem>)}
     </TextField>
     <Dialog open={pending !== null} fullWidth maxWidth="xs" disableEscapeKeyDown
       onClose={(event, reason) => { if (reason !== 'backdropClick') cancel(); }}>
@@ -35,7 +36,7 @@ export default function AthleticUnitField({ row, quotedArea, options = [], onCha
         <TextField autoFocus type="number" label="Depth / thickness" value={depth}
           inputProps={{ min: 0, step: 'any' }} onChange={event => setDepth(event.target.value)} />
         <TextField select label="Depth unit" value={depthUnit} onChange={event => setDepthUnit(event.target.value)}>
-          {['mm', 'cm', 'm'].map(unit => <MenuItem key={unit} value={unit}>{unit}</MenuItem>)}
+          {['cm', 'm', 'mm'].map(unit => <MenuItem key={unit} value={unit}>{unit}</MenuItem>)}
         </TextField>
         <Typography role="status" aria-live="polite">{converted ? `${converted.qty.toLocaleString('en-IN', { maximumFractionDigits: 6 })} ${pending}` : 'Depth required'}</Typography>
         <Alert severity="warning">Unit price remains unchanged. Check the price for the new unit.</Alert>

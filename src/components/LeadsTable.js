@@ -14,7 +14,7 @@ import {
   Box, Typography, Table, TableHead, TableRow, TableCell,
   TableBody, TextField, Select, MenuItem, InputLabel, FormControl,
   IconButton, Dialog, DialogTitle, DialogContent, Grid, Checkbox, Button, Popover,
-  InputAdornment, TablePagination, Tooltip, Alert
+  InputAdornment, TablePagination, Tooltip, Alert, FormControlLabel
 } from '@mui/material';
 import { Link as MUILink } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -33,6 +33,7 @@ import CalendarView from './CalendarView';
 import MobileActionMenu from './MobileActionMenu';
 import { CRM_TABLE_SX, crmRowUpdatedAt, latestCrmRows, parseCrmTimestamp } from '../utils/crmTableUtils';
 import { getLeadSaveMessage } from '../utils/leadTransferStatus';
+import { inspectLeadMobile, isLeadMobileField, leadRecordKey, leadMobileCounts, needsLeadContactConfirmation, validateLeadMobile } from '../utils/leadMobile';
 
 /* ---------- small debounce helper (no extra deps) ---------- */
 function useDebouncedValue(value, delay = 250) {
@@ -75,9 +76,15 @@ const isMobileColumn = (key = '') => {
 /* ---------- date/sort helpers ---------- */
 const lastUpdatedMillis = (row = {}) => crmRowUpdatedAt(row, ['Lead Updated Time']);
 
-/* ---------- key helper: Lead ID primary, Mobile fallback ---------- */
-const getLeadKey = (row = {}) =>
-  String(row['Lead ID'] || row['Mobile Number'] || '').trim();
+/* ---------- key helper: stable Lead ID; legacy records never group by phone ---------- */
+const getLeadKey = leadRecordKey;
+
+function LeadMobileCell({ value, duplicate = false }) {
+  const mobile = inspectLeadMobile(value);
+  if (mobile.kind === 'pending') return <Typography variant="caption" color="text.secondary">Mobile pending</Typography>;
+  if (mobile.kind === 'invalid') return <Box>{String(value)}<Typography display="block" variant="caption" color="warning.dark">Check number</Typography></Box>;
+  return <Box><MobileActionMenu mobile={mobile.number} />{duplicate && <Typography display="block" variant="caption" color="warning.dark">Shared number</Typography>}</Box>;
+}
 
 /* ---------- theme ---------- */
 const theme = createTheme({
@@ -99,26 +106,40 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
   open,
   row,
   validationOptions,
+  mobileCounts,
   onClose,
   onSubmit,
   submitting
 }) {
   const handheld = useHandheldRecordModal();
   const [form, setForm] = useState(() => row || {});
-  useEffect(() => { setForm(row || {}); }, [row]);
+  const [contactConfirmed, setContactConfirmed] = useState(false);
+  useEffect(() => { setForm(row || {}); setContactConfirmed(false); }, [row]);
+  const qualifying = needsLeadContactConfirmation(form, row);
+  const mobile = inspectLeadMobile(form['Mobile Number']);
+  const previousMobile = inspectLeadMobile(row?.['Mobile Number']);
+  const duplicateMobile = mobile.kind === 'valid' && (mobileCounts?.get(mobile.number) || 0) > (previousMobile.kind === 'valid' && previousMobile.number === mobile.number ? 1 : 0);
 
   const handleChange = useCallback((e) => {
     const { name, value } = e.target;
+    if (isLeadMobileField(name) || name === 'Lead Status') setContactConfirmed(false);
     setForm(prev => ({ ...prev, [name]: value }));
   }, []);
 
   const handleSubmit = useCallback((e) => {
     e.preventDefault();
+    if (!String(row?.['Lead ID'] || '').trim()) return alert('This older lead has no Lead ID. Ask an administrator to restore its ID before editing.');
+    const validation = validateLeadMobile(form, row, contactConfirmed);
+    if (validation.error) return alert(validation.error);
     onSubmit({
       ...form,
+      'Lead ID': row['Lead ID'],
+      'Mobile Number': validation.mobile.kind === 'valid' ? validation.mobile.number : form['Mobile Number'],
+      leadMutation: 'update',
+      mobileContactConfirmed: contactConfirmed,
       'Lead Updated Time': new Date().toLocaleString('en-GB', { hour12: false })
     });
-  }, [onSubmit, form]);
+  }, [onSubmit, form, row, contactConfirmed]);
 
   return (
     <Dialog className="crm-record-modal" open={open} onClose={submitting ? undefined : onClose} maxWidth="md" fullWidth keepMounted>
@@ -131,7 +152,7 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
           <Grid container spacing={2}>
             {row && ownershipColumns(row).map((key, i) => (
               <Grid item xs={6} className="crm-record-modal-field" key={key}>
-                {validationOptions?.[key] ? (
+                {validationOptions?.[key] && !isLeadMobileField(key) && key !== 'Lead ID' ? (
                   <FormControl fullWidth size="small" disabled={submitting || key === 'Lead Owner'}>
                     <InputLabel>{key}</InputLabel>
                     <Select
@@ -154,7 +175,11 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
                     value={form[key] ?? ''}
                     onChange={handleChange}
                     size="small"
-                    disabled={submitting || key === 'Lead Owner'}
+                    disabled={submitting || key === 'Lead Owner' || key === 'Lead ID'}
+                    type={isLeadMobileField(key) ? 'tel' : 'text'}
+                    required={isLeadMobileField(key) && qualifying}
+                    error={isLeadMobileField(key) && mobile.kind === 'invalid' && (qualifying || form[key] !== row?.[key])}
+                    helperText={isLeadMobileField(key) ? (mobile.kind === 'invalid' ? mobile.message : duplicateMobile ? 'Also listed on another lead. Check the contact.' : qualifying ? 'Required to qualify.' : 'Optional until qualification.') : ''}
                     autoFocus={!handheld && i === 0}
                     inputProps={{ autoComplete: 'off', spellCheck: 'false' }}
                   />
@@ -162,11 +187,13 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
               </Grid>
             ))}
           </Grid>
+          {qualifying && mobile.kind === 'valid' && <FormControlLabel sx={{ mt: 2 }} control={<Checkbox checked={contactConfirmed} onChange={e => setContactConfirmed(e.target.checked)} />} label="I have contacted this lead on this mobile number." />}
+          {!String(row?.['Lead ID'] || '').trim() && <Alert severity="warning" sx={{ mt: 2 }}>This older lead has no Lead ID. An administrator must restore its ID before editing.</Alert>}
           </div>
 
           <Box className="crm-record-modal-footer" mt={3} display="flex" justifyContent="flex-end" gap={1}>
             <Button onClick={onClose} disabled={submitting} variant="text">Cancel</Button>
-            <Button type="submit" variant="contained" sx={{ backgroundColor: '#6495ED' }} disabled={submitting}>
+            <Button type="submit" variant="contained" sx={{ backgroundColor: '#6495ED' }} disabled={submitting || !String(row?.['Lead ID'] || '').trim()}>
               {submitting ? 'Saving…' : 'Save Changes'}
             </Button>
           </Box>
@@ -476,6 +503,7 @@ const LeadsTable = () => {
 
   // Memoize the table body so unrelated state (like modal typing) doesn't rebuild rows
   const ownership = useOwnershipHistory("leads", revalidate);
+  const mobileCounts = useMemo(() => leadMobileCounts(leads), [leads]);
   const tableBodyMemo = useMemo(() => (
     <TableBody>
       {pagedRows.map((lead, index) => (
@@ -501,7 +529,7 @@ const LeadsTable = () => {
             if (isMobileColumn(key)) {
               return (
                 <TableCell key={i}>
-                  <MobileActionMenu mobile={value} />
+                  {isLeadMobileField(key) ? <LeadMobileCell value={value} duplicate={(mobileCounts.get(inspectLeadMobile(value).number) || 0) > 1} /> : <MobileActionMenu mobile={value} />}
                 </TableCell>
               );
             }
@@ -517,7 +545,7 @@ const LeadsTable = () => {
         </TableRow>
       ))}
     </TableBody>
-  ), [pagedRows, visibleColumns, submitting, handleOpenEdit, ownership.actions]);
+  ), [pagedRows, visibleColumns, submitting, handleOpenEdit, ownership.actions, mobileCounts]);
 
   return (
     <ThemeProvider theme={theme}>
@@ -681,7 +709,7 @@ const LeadsTable = () => {
                         {key}
                       </Typography>
                       <Box mt={0.75}>
-                        <MobileActionMenu mobile={value} />
+                        {isLeadMobileField(key) ? <LeadMobileCell value={value} duplicate={(mobileCounts.get(inspectLeadMobile(value).number) || 0) > 1} /> : <MobileActionMenu mobile={value} />}
                       </Box>
                     </Box>
                   ) : key === 'Quotation Link' && looksLikeUrl(value) ? (
@@ -755,7 +783,7 @@ const LeadsTable = () => {
                         if (isMobileColumn(col)) {
                           return (
                             <TableCell key={col}>
-                              <MobileActionMenu mobile={val} />
+                              {isLeadMobileField(col) ? <LeadMobileCell value={val} /> : <MobileActionMenu mobile={val} />}
                             </TableCell>
                           );
                         }
@@ -774,6 +802,7 @@ const LeadsTable = () => {
           open={!!editRow}
           row={editRow}
           validationOptions={validationOptions}
+          mobileCounts={mobileCounts}
           submitting={submitting}
           onClose={() => { if (!submitting) setEditRow(null); }}
           onSubmit={async (payload) => {
@@ -792,23 +821,27 @@ const LeadsTable = () => {
               const result = await res.json();
               if (!res.ok) throw new Error(result?.error || 'Lead update failed.');
               const saveStatus = getLeadSaveMessage(result, payload['Lead Status']);
-              alert(`${saveStatus.confirmed ? '✅' : '⚠️'} ${saveStatus.message}`);
+              alert(`${saveStatus.confirmed ? '✅' : '⚠️'} ${saveStatus.message}${result.mobileWarning ? '\n' + result.mobileWarning : ''}`);
               setEditRow(null);
               setSortConfig({ key: 'Timestamp', direction: 'desc' });
               setPage(0);
 
               // 1) Optimistic local update so it reflects instantly
-              const key = getLeadKey(payload);
+              const savedLead = { ...payload };
+              delete savedLead.leadMutation;
+              delete savedLead.mobileContactConfirmed;
+              savedLead['Mobile Number'] = result.mobileNumber ?? payload['Mobile Number'];
+              const key = getLeadKey(savedLead);
               startTransition(() => {
                 setLeads(prev => {
                   const next = prev.some(r => getLeadKey(r) === key)
-                    ? prev.map(r => (getLeadKey(r) === key ? { ...r, ...payload } : r))
-                    : [{ ...payload }, ...prev];
+                    ? prev.map(r => (getLeadKey(r) === key ? { ...r, ...savedLead } : r))
+                    : [{ ...savedLead }, ...prev];
                   next.sort((a, b) => lastUpdatedMillis(b) - lastUpdatedMillis(a));
                   return next;
                 });
                 // also extend logs source so View Logs shows latest
-                setAllLeads(prev => [...prev, payload]);
+                setAllLeads(prev => [...prev, savedLead]);
               });
 
               // 2) Background revalidate against the saved sheet row.
@@ -816,7 +849,7 @@ const LeadsTable = () => {
 
             } catch (err) {
               console.error(err);
-              alert('❌ Error updating lead');
+              alert(err.message || 'Error updating lead');
             } finally {
               setTimeout(() => setSubmitting(false), 0);
             }

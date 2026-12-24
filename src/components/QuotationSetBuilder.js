@@ -1,3 +1,4 @@
+import { sortQuotationOptions, quotationItemLabel } from '../utils/quotationOptionSort';
 import React, { useState } from 'react';
 import {
   Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
@@ -113,7 +114,7 @@ export default function QuotationSetBuilder({ sets, onChange, gstPct, onGstChang
         <FormControl size="small" sx={{ minWidth: 245, bgcolor: '#fff' }}>
           <InputLabel>Standard set</InputLabel>
           <Select value={templateId} label="Standard set" onChange={(event) => setTemplateId(event.target.value)}>
-            {quotationSetTemplates.map((template) => <MenuItem key={template.id} value={template.id}>{template.name}</MenuItem>)}
+            {sortQuotationOptions(quotationSetTemplates, template => template.name).map((template) => <MenuItem key={template.id} value={template.id}>{template.name}</MenuItem>)}
           </Select>
         </FormControl>
         <Button variant="outlined" disabled={!templateId} onClick={applyTemplate}>Add Standard Set</Button>
@@ -176,7 +177,7 @@ export default function QuotationSetBuilder({ sets, onChange, gstPct, onGstChang
                     <TableCell><QuotationChargeField label={`Freight for item ${itemIndex + 1}`} value={item.freight} onChange={value => updateItem(setIndex, itemIndex, { freight: value })} sx={cellInputSx} /></TableCell>
                     <TableCell><QuotationChargeField label={`Installation for item ${itemIndex + 1}`} value={item.installation} onChange={value => updateItem(setIndex, itemIndex, { installation: value })} sx={cellInputSx} /></TableCell>
                     <TableCell><TextField value={item.unit} onChange={(event) => updateItem(setIndex, itemIndex, { unit: event.target.value })} sx={cellInputSx} /></TableCell>
-                    <TableCell><Select fullWidth size="small" value={item.qtyMode || 'manual'} onChange={(event) => updateItem(setIndex, itemIndex, { qtyMode: event.target.value })} sx={{ fontSize: '0.76rem', bgcolor: '#fff' }}><MenuItem value="manual">Manual</MenuItem><MenuItem value="factor">Base × factor</MenuItem></Select></TableCell>
+                    <TableCell><Select fullWidth size="small" value={item.qtyMode || 'manual'} onChange={(event) => updateItem(setIndex, itemIndex, { qtyMode: event.target.value })} sx={{ fontSize: '0.76rem', bgcolor: '#fff' }}><MenuItem value="factor">Base × factor</MenuItem><MenuItem value="manual">Manual</MenuItem></Select></TableCell>
                     <TableCell><TextField type="number" value={item.factor} disabled={item.qtyMode !== 'factor'} inputProps={{ step: 'any' }} onChange={(event) => updateItem(setIndex, itemIndex, { factor: event.target.value })} sx={cellInputSx} /></TableCell>
                     <TableCell><TextField type="number" value={item.qtyMode === 'factor' ? quantity : item.qty} disabled={item.qtyMode === 'factor'} inputProps={{ min: 0, step: 'any' }} onChange={(event) => updateItem(setIndex, itemIndex, { qty: event.target.value })} sx={cellInputSx} /></TableCell>
                     <TableCell><TextField type="number" value={item.rate} inputProps={{ min: 0, step: 'any' }} onChange={(event) => updateItem(setIndex, itemIndex, { rate: event.target.value })} sx={cellInputSx} /></TableCell>
@@ -222,9 +223,9 @@ export default function QuotationSetBuilder({ sets, onChange, gstPct, onGstChang
         <DialogContent dividers>
           <Typography sx={{ mb: 2, fontSize: '0.78rem', color: '#64748b' }}>This changes only the image reference. The set item, description, quantity calculation, unit and rate remain unchanged.</Typography>
           <Box sx={{ display: 'grid', gap: 2 }}>
-            <FormControl fullWidth><InputLabel>Category</InputLabel><Select label="Category" value={imageSelector?.category || ''} onChange={event => updateImageSelector('category', event.target.value)}>{(catalog?.categories || []).map(category => <MenuItem key={category} value={category}>{category}</MenuItem>)}</Select></FormControl>
-            <FormControl fullWidth disabled={!imageSelector?.category}><InputLabel>Sub Category</InputLabel><Select label="Sub Category" value={imageSelector?.subCategory || ''} onChange={event => updateImageSelector('subCategory', event.target.value)}>{subCategories.map(subCategory => <MenuItem key={subCategory} value={subCategory}>{subCategory}</MenuItem>)}</Select></FormControl>
-            <FormControl fullWidth disabled={!imageSelector?.subCategory}><InputLabel>Item Code / Image</InputLabel><Select label="Item Code / Image" value={imageSelector?.itemCode || ''} onChange={event => updateImageSelector('itemCode', event.target.value)}>{imageItems.map(item => <MenuItem key={item.code} value={item.code}>{item.name && item.name !== item.code ? `${item.code} — ${item.name}` : item.code}</MenuItem>)}</Select></FormControl>
+            <FormControl fullWidth><InputLabel>Category</InputLabel><Select label="Category" value={imageSelector?.category || ''} onChange={event => updateImageSelector('category', event.target.value)}>{sortQuotationOptions(catalog?.categories || []).map(category => <MenuItem key={category} value={category}>{category}</MenuItem>)}</Select></FormControl>
+            <FormControl fullWidth disabled={!imageSelector?.category}><InputLabel>Sub Category</InputLabel><Select label="Sub Category" value={imageSelector?.subCategory || ''} onChange={event => updateImageSelector('subCategory', event.target.value)}>{sortQuotationOptions(subCategories).map(subCategory => <MenuItem key={subCategory} value={subCategory}>{subCategory}</MenuItem>)}</Select></FormControl>
+            <FormControl fullWidth disabled={!imageSelector?.subCategory}><InputLabel>Item Code / Image</InputLabel><Select label="Item Code / Image" value={imageSelector?.itemCode || ''} onChange={event => updateImageSelector('itemCode', event.target.value)}>{sortQuotationOptions(imageItems, quotationItemLabel).map(item => <MenuItem key={item.code} value={item.code}>{quotationItemLabel(item)}</MenuItem>)}</Select></FormControl>
           </Box>
         </DialogContent>
         <DialogActions>

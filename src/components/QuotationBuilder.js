@@ -18,6 +18,7 @@ import EditOutlined from '@mui/icons-material/EditOutlined';
 import ZoomIn from '@mui/icons-material/ZoomIn';
 import ZoomOut from '@mui/icons-material/ZoomOut';
 import RestartAlt from '@mui/icons-material/RestartAlt';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import CalculateOutlined from '@mui/icons-material/CalculateOutlined';
 import MenuBookOutlined from '@mui/icons-material/MenuBookOutlined';
 import ArrowUpward from '@mui/icons-material/ArrowUpward';
@@ -49,7 +50,7 @@ import QuotationChargeField from './QuotationChargeField';
 import { quotationChargeAmount, quotationCommercialSummary } from '../utils/quotationCommercials';
 import { applyQuotationCommercialSettings, quotationOutputRows } from '../utils/quotationOutput';
 import { applyAthleticVolume, athleticCalculationLabel, updateAthleticCalculation } from './athleticRateLibrary';
-import { readQuotationResponse, runQuotationPdfExport } from '../utils/quotationRequest';
+import { readQuotationResponse, runQuotationPdfExport, fetchQuotationCatalogue } from '../utils/quotationRequest';
 import { refreshQuotationAuthor } from '../utils/quotationAuthor';
 
 const QUOTATION_API_URL = '/api/quotations';
@@ -188,6 +189,8 @@ export default function QuotationBuilder() {
   const [catalog, setCatalog] = useState(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState('');
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const loadedCatalogType = useRef(null);
   const [standardRows, setStandardRows] = useState([{ ...emptyRow }]);
   const [athleticRows, setAthleticRows] = useState([]);
   const [commercialSettings, setCommercialSettings] = useState({});
@@ -275,20 +278,33 @@ export default function QuotationBuilder() {
     return () => window.removeEventListener('dragover', autoScroll);
   }, [draggedRowIndex]);
 
-  // Load catalog
+  // Returning from Administration (or explicitly refreshing) must reload
+  // Equipment BD and the athletic rate library without resetting the quote.
+  // Keep last successful data on same-type refresh and ignore stale requests.
   useEffect(() => {
-    (async () => {
-      setCatalogLoading(true);
-      setCatalogError('');
-      setCatalog(null);
-      const j = await fetchJSON(`${QUOTATION_API_URL}?action=getCatalog&type=${quoteType}`);
-      if (!j.ok) throw new Error(j.error || 'Quotation catalogue could not be loaded');
-      setCatalog(j.data);
-    })().catch(err => {
-      console.error(err);
-      setCatalogError(err.message || 'Quotation catalogue could not be loaded');
-    }).finally(() => setCatalogLoading(false));
-  }, [quoteType]);
+    if (adminOpen) return undefined;
+    const controller = new AbortController();
+    let active = true;
+    setCatalogLoading(true);
+    setCatalogError('');
+    if (loadedCatalogType.current !== quoteType) setCatalog(null);
+    fetchQuotationCatalogue(QUOTATION_API_URL, quoteType, { signal: controller.signal })
+      .then(data => {
+        if (!active) return;
+        loadedCatalogType.current = quoteType;
+        setCatalog(data);
+      })
+      .catch(err => {
+        if (!active || err.name === 'AbortError') return;
+        console.error(err);
+        setCatalogError(err.message || 'Quotation catalogue could not be loaded');
+      })
+      .finally(() => { if (active) setCatalogLoading(false); });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [quoteType, adminOpen, catalogRevision]);
 
   // Load leads
   useEffect(() => {
@@ -809,6 +825,9 @@ export default function QuotationBuilder() {
         </Box>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           {user?.role === 'Admin' && <Button variant="outlined" onClick={() => setAdminOpen(true)} sx={{ borderRadius: 1.5 }}>Manage Quote Data</Button>}
+          <Tooltip title="Reload Equipment BD and quote configuration without clearing the draft">
+            <span><IconButton aria-label="Refresh quotation catalogue" disabled={catalogLoading} onClick={() => setCatalogRevision(value => value + 1)} sx={{ border: '1px solid #cbd5e1', borderRadius: 1.5 }}><RefreshIcon /></IconButton></span>
+          </Tooltip>
           <Tooltip title="Open saved quotation revisions"><Button variant="outlined" startIcon={<FolderOpen />} onClick={() => setDraftsOpen(true)} sx={{ borderRadius: 1.5 }}>Saved Quotes</Button></Tooltip>
           <Tooltip title="Save a new quotation revision"><Button variant="outlined" startIcon={<SaveOutlined />} onClick={() => saveDraft()} sx={{ borderRadius: 1.5 }}>Save Draft</Button></Tooltip>
           <FormControl size="small" sx={{ minWidth: 230, ...fieldSx }}>

@@ -12,6 +12,17 @@ export async function readQuotationResponse(response) {
   }
 }
 
+// A catalogue request is deliberately fresh: Equipment BD can change while
+// the quotation builder remains mounted (including another user's edits).
+export async function fetchQuotationCatalogue(api, quoteType, { signal, request = fetch } = {}) {
+  const result = await readQuotationResponse(await request(
+    `${api}?action=getCatalog&type=${encodeURIComponent(quoteType)}`,
+    { cache: 'no-store', signal }
+  ));
+  if (!result?.ok || !result.data) throw new Error(result?.error || 'Quotation catalogue could not be loaded');
+  return result.data;
+}
+
 export async function runQuotationPdfExport(payload, user, request, onProgress = () => {}) {
   const step = async (action, token, currentPayload) => {
     const result = await request({ action, user, payload: currentPayload, ...(token ? { exportToken: token } : {}) });

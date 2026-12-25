@@ -54,6 +54,7 @@ import { allItemsChargeValue, applyQuotationCommercialPricing, applyQuotationCom
 import { applyAthleticVolume, athleticCalculationLabel, updateAthleticCalculation } from './athleticRateLibrary';
 import { readQuotationResponse, runQuotationPdfExport, fetchQuotationCatalogue } from '../utils/quotationRequest';
 import { refreshQuotationAuthor } from '../utils/quotationAuthor';
+import { quotePaperWidth } from '../utils/quotationPrintPreviewModel';
 
 const QUOTATION_API_URL = '/api/quotations';
 const QUOTATION_ENGINE_VERSION = 'quotation-v1';
@@ -163,23 +164,43 @@ function calculateItemTotals(rows, pricing) {
   };
 }
 
-function CompactPreviewFrame({ children }) {
-  const [zoom, setZoom] = useState(0.72);
-  const changeZoom = delta => setZoom(current => Math.min(1, Math.max(0.5, Number((current + delta).toFixed(2)))));
+function CompactPreviewFrame({ children, layout = 'portrait' }) {
+  const [zoom, setZoom] = useState(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const viewport = useRef(null);
+  const paperWidth = quotePaperWidth(layout);
+  useEffect(() => {
+    const node = viewport.current;
+    if (!node) return undefined;
+    const measure = () => setViewportWidth(node.clientWidth);
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+  const fit = viewportWidth ? Math.max(0.2, Math.min(1, (viewportWidth - 36) / paperWidth)) : 0.72;
+  const actualZoom = zoom ?? fit;
+  const changeZoom = delta => setZoom(current => Math.min(1.5, Math.max(0.2, Number(((current ?? fit) + delta).toFixed(2)))));
   return <Paper sx={{ ...panelSx, mb: 2.5, p: 0, overflow: 'hidden' }}>
-    <Box sx={{ px: 2, py: 1.25, borderBottom: '1px solid #dbe3ef', bgcolor: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+    <Box sx={{ px: 2, py: 1.25, borderBottom: '1px solid #dbe3ef', bgcolor: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
       <Box>
         <Typography sx={{ ...sectionTitleSx, mb: 0 }}>Quote Output Preview</Typography>
-        <Typography sx={{ mt: 0.35, fontSize: '0.7rem', color: '#64748b' }}>Updates immediately from the quotation items above.</Typography>
+        <Typography sx={{ mt: 0.35, fontSize: '0.7rem', color: '#64748b' }}>Live A4 print layout. Final page breaks are calculated when the PDF is generated.</Typography>
       </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-        <Tooltip title="Zoom out"><span><IconButton size="small" disabled={zoom <= 0.5} onClick={() => changeZoom(-0.1)}><ZoomOut fontSize="small" /></IconButton></span></Tooltip>
-        <Button size="small" onClick={() => setZoom(0.72)} sx={{ minWidth: 58 }}>{Math.round(zoom * 100)}%</Button>
-        <Tooltip title="Zoom in"><span><IconButton size="small" disabled={zoom >= 1} onClick={() => changeZoom(0.1)}><ZoomIn fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title="Zoom out"><span><IconButton size="small" disabled={actualZoom <= 0.2} onClick={() => changeZoom(-0.1)}><ZoomOut fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title="Fit to width"><Button size="small" onClick={() => setZoom(null)} sx={{ minWidth: 58 }}>{Math.round(actualZoom * 100)}%</Button></Tooltip>
+        <Tooltip title="Zoom in"><span><IconButton size="small" disabled={actualZoom >= 1.5} onClick={() => changeZoom(0.1)}><ZoomIn fontSize="small" /></IconButton></span></Tooltip>
       </Box>
     </Box>
-    <Box sx={{ height: { xs: 430, md: 540 }, overflow: 'auto', bgcolor: '#e9eef5', p: { xs: 1, md: 2 }, scrollbarGutter: 'stable' }}>
-      <Box sx={{ zoom: String(zoom), width: `${100 / zoom}%` }}>{children}</Box>
+    <Box ref={viewport} sx={{ height: { xs: 500, md: 640 }, overflow: 'auto', bgcolor: '#e9eef5', p: { xs: 1, md: 2 }, scrollbarGutter: 'stable' }}>
+      <Box sx={{ width: 'max-content', minWidth: '100%' }}>
+        <Box sx={{ zoom: String(actualZoom), width: paperWidth, mx: 'auto' }}>{children}</Box>
+      </Box>
     </Box>
   </Paper>;
 }
@@ -1060,7 +1081,7 @@ export default function QuotationBuilder() {
             />
           </Box>}
 
-          {quoteType === 'project-set' && <CompactPreviewFrame>
+          {quoteType === 'project-set' && <CompactPreviewFrame layout={meta.layout}>
               <QuotationSheetPreview
                 meta={meta}
                 sets={quotationSets}
@@ -1328,7 +1349,7 @@ export default function QuotationBuilder() {
             </Box>
           </Paper>}
 
-          {(quoteType === 'standard' || quoteType === 'athletic') && <CompactPreviewFrame>
+          {(quoteType === 'standard' || quoteType === 'athletic') && <CompactPreviewFrame layout={meta.layout}>
             <QuotationSheetPreview
               quoteType={quoteType}
               meta={meta}

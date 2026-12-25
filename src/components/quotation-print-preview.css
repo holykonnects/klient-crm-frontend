@@ -1,0 +1,95 @@
+/* Live A4 sheet preview mirrors the native New Template, not the CRM input grid.
+   Google Sheets still controls final PDF page breaks. */
+.quote-print-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 7px;
+  flex-wrap: wrap;
+}
+.quote-print-paper {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 1123px;
+  background: white;
+  padding: 19.2px;
+  color: #111;
+  font-family: Montserrat, sans-serif;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, .14);
+}
+.quote-print-paper.quote-print-landscape { min-height: 794px; }
+.quote-print-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  border: 1.5px solid #1155cc;
+  color: #111;
+  font-family: inherit;
+  font-size: 8.4px;
+  line-height: 1.25;
+}
+.quote-print-table th, .quote-print-table td {
+  box-sizing: border-box;
+  border: .65px solid #1c4587;
+  padding: 2px 3px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: inherit;
+  font-family: inherit;
+  vertical-align: middle;
+}
+.quote-print-table .quote-print-brand { padding: 0; }
+.quote-print-brand img { display: block; width: 100%; height: auto; }
+.quote-print-header-line td { min-height: 12px; padding: 1px 3px; }
+.quote-print-table .quote-print-title { text-align: center; border-top-color: #101010; border-bottom-color: #101010; padding: 1.5px 3px; }
+.quote-print-column-head th { text-align: center; font-size: 8.1px; font-weight: 700; padding: 2px 1px; white-space: normal; }
+.quote-print-item td { min-height: 42px; font-size: 10.65px; }
+.quote-print-table .quote-print-description {
+  font-size: 13.33px;
+  line-height: 1.22;
+  padding: 10px 4px;
+  vertical-align: top;
+  text-align: left;
+}
+.quote-print-table .quotation-preview-rich-text p { margin: 0; }
+.quote-print-table .quotation-preview-rich-text ul,
+.quote-print-table .quotation-preview-rich-text ol { margin: 0; padding-left: 17px; }
+.quote-print-item-number, .quote-print-item-name, .quote-print-item-unit, .quote-print-item-qty, .quote-print-item-money { text-align: center; }
+.quote-print-table .quote-print-photo {
+  padding: 5px 7px;
+  text-align: center;
+}
+.quote-print-photo img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  max-height: 132px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.quote-print-photo-error { display: block; min-height: 34px; color: #64748b; }
+.quote-print-empty { text-align: center; padding: 14px !important; color: #64748b !important; }
+.quote-print-summary td { padding: 1px 3px; }
+.quote-print-summary-value, .quote-print-subtotal { text-align: right; }
+.quote-print-freight { color: #c00 !important; font-weight: 700; }
+.quote-print-grand { font-weight: 600; }
+.quote-print-term td { vertical-align: top; padding: 3px 3px; }
+.quote-print-term td:first-child { text-align: center; vertical-align: middle; }
+.quote-print-term-button {
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  text-align: left;
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0;
+  cursor: text;
+}
+.quote-print-term-button:hover, .quote-print-term-button:focus-visible { outline: 1px dashed #64748b; outline-offset: 1px; }
+.quote-print-signoff { padding: 7px 12px !important; white-space: pre-wrap; vertical-align: top !important; }

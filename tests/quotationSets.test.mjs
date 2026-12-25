@@ -80,5 +80,5 @@ test("standard set rows support isolated Equipment BD image mapping and preview"
   assert.match(builder, /Choose Standard Set Item Image/);
   assert.match(builder, /This changes only the image reference/);
   assert.match(builder, /imageUrl: selected\?\.imageUrl \|\| ''/);
-  assert.match(preview, /item\.imageUrl \? <Box component="img"/);
+  assert.match(preview, /photo \? <PrintPhoto/);
 });

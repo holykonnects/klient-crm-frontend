@@ -1,0 +1,25 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import QuotationSheetPreview from './QuotationSheetPreview';
+
+const template = {companyLines:['DESAN INTERNATIONAL','Address','Area','City','GSTIN: sample','Email ID: sample'],columnWidths:[40,100,140,360,40,45,80,80],signoffTemplate:'Bank details from authorized template\n\nWarm Regards,\nOld author'};
+
+test('preview uses the printed header, seven columns and merged photo above description',()=>{
+ const html=renderToStaticMarkup(<QuotationSheetPreview meta={{quotationTitle:'Sample quotation',dateISO:'2026-12-25',leadSourceName:'User'}} printTemplate={template}
+  rows={[{category:'Basketball',subCategory:'Back Board',itemCode:'BB30',qty:1,rate:155800,itemType:'Equipment',desc:'Back board transparent acrylic',imageUrl:'https://example.test/backboard.png'},
+  {category:'Flooring',subCategory:'Floor',itemCode:'NOIMAGE',qty:2,rate:100,desc:'No image required'}]}
+  pricing={{equipmentGstPct:18}} terms={['Payment before delivery']} />);
+ expect(html).toContain('/assets/quotation-letterhead.webp');
+ expect(html).toContain('/assets/quotation-footer.webp');
+ expect(html).toContain('Item Image / Description');
+ expect(html).not.toContain('Sub Category');
+ expect(html).not.toContain('Notes:');
+ expect(html).toMatch(/rowspan="2"/i);
+ expect(html.indexOf('https://example.test/backboard.png')).toBeLessThan(html.indexOf('Back board transparent acrylic'));
+ expect((html.match(/class="quote-print-photo"/g)||[]).length).toBe(1);
+ expect(html).toContain('Total Amount (Pre Tax)');
+ expect(html).toContain('Grand Total (Round off)');
+ expect(html).toContain('Bank details from authorized template');
+ expect(html).toContain('Payment before delivery');
+ expect(html).not.toContain('Old author');
+});

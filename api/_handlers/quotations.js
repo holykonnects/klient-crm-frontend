@@ -11,6 +11,8 @@ import { resolveLeadOwnerIdentity } from "../_lib/leadSourceIdentity.js";
 import { quotationImageReference, resolveQuotationImages } from "../_lib/quotationImages.js";
 import { footballCatalogueKey, footballCatalogueRates, footballRateIssues } from "../../src/utils/footballRateCatalogue.js";
 import { fieldEventIssues } from "../../src/components/fieldEventPackages.js";
+import { requireSession } from "../_lib/sessionAuth.js";
+import { getQuotationPrintTemplate } from "../_lib/quotationPrintTemplate.js";
 
 export const QUOTATION_ENGINE_VERSION = "quotation-v1";
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
@@ -413,6 +415,12 @@ export default async function handler(req, res) {
   try {
     if (req.method === "GET") {
       const action = clean(req.query.action);
+      if (action === "getPrintTemplate") {
+        const session = requireSession(req);
+        if (!canUseQuotation(session.sub, await getLoginRows())) throw Object.assign(new Error("Unauthorized: no access to Quotation"), { status: 403 });
+        res.setHeader("Cache-Control", "private, no-store");
+        return res.status(200).json({ ok: true, data: await getQuotationPrintTemplate() });
+      }
       if (action === "getCatalog") {
         return res.status(200).json(req.query.type === "athletic" ? await getAthleticCatalog() : await getCatalog());
       }

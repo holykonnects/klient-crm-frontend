@@ -51,3 +51,14 @@ test('commercial summary stays compact without dropping wording or charging it t
   assert.equal(quotationCommercialValue(quotationCommercialSummary([], 'freight')), 'Extra');
   assert.equal(quotationCommercialValue(quotationCommercialSummary([], 'freight'), 0), 0);
 });
+
+test('custom written freight terms print separately from explicitly numeric freight amounts',()=>{
+  const result=templateCommercials([{freight:'₹ 200'},{freight:'Transport vehicle to be provided by the client; delivery after site approval.'}],{freightAmount:'INR 100'},'freight');
+  assert.equal(result.value,300);
+  assert.match(result.label,/Transport vehicle to be provided by the client/);
+  assert.equal(quotationChargeAmount('Freight at actuals, approximately ₹ 5,000'),0);
+  assert.equal(quotationChargeAmount('Rs. 2,500'),2500);
+  const onlyText=templateCommercials([],{freightAmount:'Transportation vehicle shall be provided by the client at the site.'},'freight');
+  assert.equal(onlyText.value,'As stated');
+  assert.match(onlyText.label,/Transportation vehicle shall be provided/);
+});

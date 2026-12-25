@@ -67,6 +67,8 @@ test('one catalogue selection fills a line, and an uploaded picture survives dra
     expect(saved.items).toHaveLength(1);
     expect(saved.items[0]).toEqual(expect.objectContaining({category:'Football',itemCode:'GP',unit:'Pair',qty:1,rate:700,imageUrl}));
     expect(saved.builderState.rows[0].imagePreviewUrl).toContain('previewUploadedImage');
+    expect(rootNode.querySelector('.quote-print-photo img').getAttribute('src')).toBe('/api/quotations?action=previewUploadedImage&token=test');
+    expect(rootNode.querySelector('.quote-print-table').textContent).toContain('Item Image / Description');
     // Explicit removal must also survive the next save.
     await act(async()=>line.querySelector('[aria-label="Change image"]').click());
     await act(async()=>button(document,'Remove image').click());
@@ -75,6 +77,7 @@ test('one catalogue selection fills a line, and an uploaded picture survives dra
     expect(last.items[0].imageRemoved).toBe(true);
     expect(last.items[0].imageUrl).toBeUndefined();
     expect(last.items[0].rate).toBe(700);
+    expect(rootNode.querySelector('.quote-print-photo img')).toBeNull();
   } finally {await act(async()=>root.unmount()); rootNode.remove(); global.fetch=oldFetch; delete global.IS_REACT_ACT_ENVIRONMENT;}
 });
 test('assistant quote draft handoff resolves actual catalogue price and does not save a quote',async()=>{
@@ -91,5 +94,47 @@ test('assistant quote draft handoff resolves actual catalogue price and does not
   expect(document.getElementById(label('Quantity').htmlFor).value).toBe('2');
   expect(host.textContent).toContain('Assistant draft.');
   expect(global.fetch.mock.calls.every(call=>call[1]?.method!=='POST')).toBe(true);
+ }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
+});
+
+test('merged quote workflow charges All Items freight once and live print totals match',async()=>{
+ global.IS_REACT_ACT_ENVIRONMENT=true;
+ const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+ const oldFetch=global.fetch,requests=[];
+ const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+ global.fetch=jest.fn(async(url,options)=>{
+   if(options?.method==='POST'){const body=JSON.parse(options.body);requests.push(body);return response({ok:true,quote:{quoteId:'QA',status:'Draft'}});}
+   if(url.includes('getCatalog'))return response({ok:true,data:catalogue});
+   if(url.includes('getLeadsForUser'))return response({ok:true,leads:[]});
+   if(url.includes('getPrintTemplate'))return response({ok:true,data:{companyLines:['Company','Address','Area','City','GSTIN','Email'],columnWidths:[44,180,256,500,60,60,100,110],signoffTemplate:'Warm Regards'}});
+   return response({ok:true,quotes:[]});
+ });
+ const changeInput=(input,value)=>{const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));};
+ const button=label=>[...host.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+ try{
+   const rows=[{category:'Football',subCategory:'Posts',itemCode:'GP',qty:1},{category:'Football',subCategory:'Posts',itemCode:'GP',qty:1}];
+   await act(async()=>{root.render(<MemoryRouter initialEntries={[{pathname:'/quotation-builder',state:{assistantQuoteDraft:{clientName:'QA School',rows}}}]}><QuotationBuilder/></MemoryRouter>);await tick();await tick();});
+   expect(host.querySelectorAll('section[aria-label^="Quotation line "]')).toHaveLength(2);
+   await act(async()=>button('Options').click());
+   const mode=[...host.querySelectorAll('label')].find(l=>l.textContent.trim()==='Freight mode');
+   const select=host.querySelector('[role="combobox"][aria-labelledby~="'+mode.id+'"]') || document.getElementById(mode.htmlFor);
+   expect(select).toBeTruthy();
+   await act(async()=>select.dispatchEvent(new MouseEvent('mousedown',{bubbles:true})));
+   const all=[...document.querySelectorAll('[role="option"]')].find(n=>n.textContent.trim()==='All items');
+   expect(all).toBeTruthy();
+   await act(async()=>all.click());
+   const treatment=host.querySelector('input[aria-label="Freight for all items"]');
+   expect(treatment).toBeTruthy();
+   await act(async()=>changeInput(treatment,'Extra'));
+   const amount=host.querySelector('input[aria-label="Freight for all items amount (₹)"]');
+   expect(amount).toBeTruthy();
+   await act(async()=>changeInput(amount,'2500'));
+   await act(async()=>{button('Save Draft').click();await tick();});
+   const saved=requests.find(body=>body.action==='saveQuote').quote.payload;
+   expect(saved.pricing.freightAmount).toBe('Extra: 2500');
+   expect(saved.items).toHaveLength(2);
+   expect(saved.items.every(item=>item.freight==='')).toBe(true);
+   expect(host.querySelector('.quote-print-grand').textContent).toContain('₹ 4,602');
+   expect(host.querySelector('.quote-print-table').textContent).toContain('₹ 2,500');
  }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
 });

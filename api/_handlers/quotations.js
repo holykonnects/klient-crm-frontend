@@ -13,6 +13,7 @@ import { footballCatalogueKey, footballCatalogueRates, footballRateIssues } from
 import { fieldEventIssues } from "../../src/components/fieldEventPackages.js";
 import { requireSession, verifySignedToken } from "../_lib/sessionAuth.js";
 import { uploadQuotationImage, attachQuotationCatalogPreviews } from "../_lib/quotationImageUpload.js";
+import { getQuotationPrintTemplate } from "../_lib/quotationPrintTemplate.js";
 
 export const QUOTATION_ENGINE_VERSION = "quotation-v1";
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
@@ -427,6 +428,12 @@ export default async function handler(req, res) {
         res.setHeader('Cache-Control', 'private, max-age=300');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         return res.status(200).end(image.body);
+      }
+      if (action === "getPrintTemplate") {
+        const session = requireSession(req);
+        if (!canUseQuotation(session.sub, await getLoginRows())) throw Object.assign(new Error("Unauthorized: no access to Quotation"), { status: 403 });
+        res.setHeader("Cache-Control", "private, no-store");
+        return res.status(200).json({ ok: true, data: await getQuotationPrintTemplate() });
       }
       if (action === "getCatalog") {
         const result = req.query.type === "athletic" ? await getAthleticCatalog() : await getCatalog();

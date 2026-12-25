@@ -202,3 +202,47 @@ test('saved athletic revision keeps historic library rows even if current defaul
     expect(host.querySelector('.quote-print-table').textContent).toContain('13,482');
   }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
 });
+
+test('selected lead owner email is printed, even for duplicate lead displays; detaching restores sales addresses', async () => {
+  global.IS_REACT_ACT_ENVIRONMENT=true;
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  const oldFetch=global.fetch;
+  const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+  const same={value:'School | Contact | 9999999999',display:'School | Contact | 9999999999',company:'School',contactName:'Contact',mobile:'9999999999',email:'customer@example.test'};
+  const leads=[{...same,leadId:'LEAD-1',leadSourceName:'Owner One',leadSourceEmail:'one@example.test'},{...same,leadId:'LEAD-2',leadSourceName:'Owner Two',leadSourceEmail:'two@example.test'}];
+  global.fetch=jest.fn(async(url)=>{
+    if(url.includes('getCatalog'))return response({ok:true,data:catalogue});
+    if(url.includes('getLeadsForUser'))return response({ok:true,leads});
+    if(url.includes('getPrintTemplate'))return response({ok:true,data:{companyLines:['Company','Address','Area','City','GST','Email ID: old@example.test'],columnWidths:[55,118,300,398,82,81,109,132]}});
+    return response({ok:true,quotes:[]});
+  });
+  const table=()=>host.querySelector('.quote-print-table').textContent;
+  try {
+    await act(async()=>{root.render(<MemoryRouter><QuotationBuilder/></MemoryRouter>);await tick();await tick();});
+    expect(table()).toContain('Email ID: sales@ridosports.com / sales2@ridosports.com');
+    const label=[...host.querySelectorAll('label')].find(n=>n.textContent.trim()==='Attach to Lead');
+    const input=document.getElementById(label.htmlFor);
+    await act(async()=>input.focus());
+    const second=[...document.querySelectorAll('[role=option]')].find(n=>n.textContent.includes('LEAD-2'));
+    expect(second).toBeTruthy();
+    await act(async()=>{second.click();await tick();});
+    expect(table()).toContain('Email ID: two@example.test');
+    expect(table()).not.toContain('Email ID: customer@example.test');
+    expect(table()).not.toContain('Email ID: one@example.test');
+    await act(async()=>input.focus());
+    const first=[...document.querySelectorAll('[role=option]')].find(n=>n.textContent.includes('LEAD-1'));
+    // Re-select through the attached lead dropdown after it is opened.
+    if(first) await act(async()=>{first.click();await tick();});
+    else {
+      const open=input.closest('.MuiAutocomplete-root').querySelector('button[aria-label=Open]');
+      await act(async()=>open.click());
+      await act(async()=>{[...document.querySelectorAll('[role=option]')].find(n=>n.textContent.includes('LEAD-1')).click();await tick();});
+    }
+    expect(table()).toContain('Email ID: one@example.test');
+    const clear=input.closest('.MuiAutocomplete-root').querySelector('button[aria-label=Clear]');
+    expect(clear).toBeTruthy();
+    await act(async()=>{clear.click();await tick();});
+    expect(table()).toContain('Email ID: sales@ridosports.com / sales2@ridosports.com');
+    expect(table()).not.toContain('Email ID: one@example.test');
+  } finally {await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
+});

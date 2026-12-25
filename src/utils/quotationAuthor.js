@@ -18,3 +18,15 @@ export function refreshQuotationAuthor(meta = {}, identity = {}) {
     leadSourceEmail: clean(identity.email),
   };
 }
+
+// The letterhead is Rido's reply contact, not the client's or a manual author override.
+export const QUOTATION_SALES_EMAILS = 'sales@ridosports.com / sales2@ridosports.com';
+export function quotationContactEmail(meta = {}) {
+  const attached = typeof meta.leadAttached === 'boolean' ? meta.leadAttached : Boolean(clean(meta.leadId));
+  if (!attached) return QUOTATION_SALES_EMAILS;
+  const email = clean(meta.leadSourceEmail);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+}
+export function quotationContactLine(meta = {}) {
+  return 'Email ID: ' + (quotationContactEmail(meta) || 'Lead owner email unavailable');
+}

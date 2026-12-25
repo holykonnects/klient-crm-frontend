@@ -210,3 +210,21 @@ test('Grand Total spans empty label cells; large Indian currency and Quantity fi
  assert.equal(written.find(entry=>entry.range.endsWith('!L79')).values[0][0].slice(0,9),'=ROUNDUP(');
  assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
 });
+
+ test('original template E8 always prints Rido contact, not client or static template email',async()=>{
+ for(const [meta,expected] of [
+  [{clientEmail:'client@example.test'},'Email ID: sales@ridosports.com / sales2@ridosports.com'],
+  [{clientEmail:'client@example.test',leadAttached:true,leadId:'LEAD-1',leadSourceEmail:'owner@example.test',preparedBy:'different@example.test',preparedByEdited:true},'Email ID: owner@example.test'],
+ ]){
+  const calls=[];
+  const read=async(url,options)=>{
+   if(options?.body)calls.push(JSON.parse(options.body));
+   if(url.includes('columnMetadata'))return {sheets:[{properties:{sheetId:7,title:'New Template'},data:[{startRow:17,startColumn:4,columnMetadata:[55,118,300,398,82,81,109,132].map(pixelSize=>({pixelSize}))}]}]};
+   if(url.includes('/values/'))return {values:[]};
+   return {};
+  };
+  await populateNewTemplate('qa',{}, {meta:{...meta,layout:'portrait'},items:[{itemCode:'Sample',qty:1,rate:10,description:'Example'}],pricing:{}},[],read);
+  const data=calls.find(call=>call.valueInputOption==='USER_ENTERED').data;
+  assert.equal(data.find(entry=>entry.range.endsWith('!E8')).values[0][0],expected);
+ }
+});

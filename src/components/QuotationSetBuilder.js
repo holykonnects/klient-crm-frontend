@@ -1,4 +1,5 @@
 import { sortQuotationOptions } from '../utils/quotationOptionSort';
+import { quotationQuantityInput } from '../utils/quotationQuantity';
 import React, { useState, useMemo } from 'react';
 import {
   Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
@@ -137,7 +138,7 @@ export default function QuotationSetBuilder({ sets, onChange, gstPct, onGstChang
                       onBlur={event => { const next = autoQuotationImage({ ...item, item: event.target.value }, catalogOptions); if (next.imageUrl && next.imageUrl !== item.imageUrl) updateItem(setIndex, itemIndex, next); }} sx={cellInputSx} />
                   </Box>
                   <Box sx={{ gridArea: 'unit', minWidth: 0 }}><TextField fullWidth size="small" label="Unit" value={item.unit} onChange={event => updateItem(setIndex, itemIndex, { unit: event.target.value })} sx={cellInputSx} /></Box>
-                  <Box sx={{ gridArea: 'quantity', minWidth: 0 }}><TextField fullWidth size="small" label="Quantity" type="number" value={item.qtyMode === 'factor' ? quantity : item.qty} disabled={item.qtyMode === 'factor'} inputProps={{ min: 0, step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { qty: event.target.value })} sx={cellInputSx} /></Box>
+                  <Box sx={{ gridArea: 'quantity', minWidth: 0 }}><TextField fullWidth size="small" label="Quantity" type="number" value={quotationQuantityInput(item.qtyMode === 'factor' ? quantity : item.qty)} disabled={item.qtyMode === 'factor'} inputProps={{ min: 0, step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { qty: event.target.value })} sx={cellInputSx} /></Box>
                   <Box sx={{ gridArea: 'rate', minWidth: 0 }}><TextField fullWidth size="small" label="Unit price (₹)" type="number" value={item.rate} inputProps={{ min: 0, step: 'any' }} onChange={event => updateItem(setIndex, itemIndex, { rate: event.target.value })} sx={cellInputSx} /></Box>
                   <Box sx={{ gridArea: 'amount', minWidth: 0 }}><Typography variant="caption" color="text.secondary">Amount</Typography><Typography sx={{ fontSize: '.85rem', fontWeight: 800, overflowWrap: 'anywhere' }}>₹{money(quantity * (Number(item.rate) || 0))}</Typography></Box>
                   <Tooltip title={photo ? 'Change image' : 'Add image'}><Button aria-label={photo ? 'Change image' : 'Add image'} onClick={() => setImageSelector({ setIndex, itemIndex })} sx={{ gridArea: 'photo', minWidth: 0, height: 44, px: .5, border: '1px solid #dbe3ef', display: 'flex', flexDirection: 'column', lineHeight: 1, fontSize: '.65rem' }}>

@@ -7,6 +7,9 @@ import {
 } from '@mui/material';
 import AddCircleOutline from '@mui/icons-material/AddCircleOutline';
 import EditOutlined from '@mui/icons-material/EditOutlined';
+import { QuotationImageUpload } from './QuotationImageDialog';
+import { quotationImageDisplay } from '../utils/quotationImageDisplay';
+import QuotationTheme from './QuotationTheme';
 import { mergeFootballCatalogueRates, footballCatalogueKey, isFootballRateScope, orderFootballRateRows } from '../utils/footballRateCatalogue';
 
 const API = '/api/quotations';
@@ -51,12 +54,17 @@ const adminTableScrollSx = {
   },
 };
 
-export default function QuotationAdmin({ user, onClose }) {
+export default function QuotationAdmin(props) { return <QuotationTheme><QuotationAdminContent {...props} /></QuotationTheme>; }
+
+function QuotationAdminContent({ user, onClose }) {
   const [table, setTable] = useState('equipment');
   const [data, setData] = useState({ headers: [], rows: [], readOnly: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [courtFilter, setCourtFilter] = useState('');
+  const [subCategoryFilter, setSubCategoryFilter] = useState('');
+  const [imageUploading, setImageUploading] = useState(false);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(20);
   const [editing, setEditing] = useState(null);
@@ -78,7 +86,7 @@ export default function QuotationAdmin({ user, onClose }) {
       const next = await jsonRequest(`${API}?action=getAdminTable&table=${encodeURIComponent(table)}&user=${encodeURIComponent(user?.username || '')}`);
       setData(next); setNeedsRefresh(false);
       if (focusRow) {
-        setSearch(''); setRateSection('All'); setScopeFilter('All');
+        setSearch(''); setCourtFilter(''); setSubCategoryFilter(''); setRateSection('All'); setScopeFilter('All');
         const nextRows = table === 'rates' ? (catalogue ? mergeFootballCatalogueRates(next.rows, catalogue) : orderFootballRateRows(next.rows)) : next.rows;
         const index = nextRows.findIndex(row => Number(row.__rowNumber) === Number(focusRow));
         setPage(index >= 0 ? Math.floor(index / pageSize) : 0);
@@ -112,23 +120,28 @@ export default function QuotationAdmin({ user, onClose }) {
   }, [table, termsType, termsTypes]);
 
   const displayHeaders = useMemo(
-    () => table === 'terms' ? data.headers.filter(header => header === termsType) : data.headers,
+    () => table === 'terms' ? data.headers.filter(header => header === termsType) : table === 'equipment' ? data.headers.filter(header => header.toLowerCase() !== 'concat') : data.headers,
     [data.headers, table, termsType]
   );
   const editableHeaders = useMemo(
     () => displayHeaders.filter(header => header && !data.readOnly.includes(header)),
     [data.readOnly, displayHeaders]
   );
+  const courtOptions = useMemo(() => sortQuotationOptions([...new Set(data.rows.map(row => text(row.Court).trim()).filter(Boolean))]), [data.rows]);
+  const subCategoryOptions = useMemo(() => sortQuotationOptions([...new Set(data.rows.filter(row => !courtFilter || text(row.Court).trim() === courtFilter).map(row => text(row['Sub Category']).trim()).filter(Boolean))]), [data.rows, courtFilter]);
+  const scopeOptions = useMemo(() => sortQuotationOptions([...new Set(rateRows.map(row => text(row.Scope).trim()).filter(Boolean))]), [rateRows]);
   const visibleRows = useMemo(() => {
     const needle = search.trim().toLowerCase();
     let rows = table === 'terms'
       ? data.rows.filter(row => text(row[termsType]).trim())
       : rateRows;
-    if (table === 'rates' && scopeFilter === 'Football Field') rows = rows.filter(row => isFootballRateScope(row.Scope));
+    if (table === 'equipment' && courtFilter) rows = rows.filter(row => text(row.Court).trim() === courtFilter);
+    if (table === 'equipment' && subCategoryFilter) rows = rows.filter(row => text(row['Sub Category']).trim() === subCategoryFilter);
+    if (table === 'rates' && scopeFilter !== 'All') rows = rows.filter(row => scopeFilter === 'Football Field' ? isFootballRateScope(row.Scope) : text(row.Scope).trim() === scopeFilter);
     if (table === 'rates' && rateSection !== 'All') rows = rows.filter(row => (defaultChecked(row) ? 'Standard' : 'Non-standard') === rateSection);
     if (!needle) return rows;
     return rows.filter(row => displayHeaders.some(header => text(row[header]).toLowerCase().includes(needle)));
-  }, [data.rows, displayHeaders, search, table, termsType, rateSection, rateRows, scopeFilter]);
+  }, [data.rows, displayHeaders, search, table, termsType, rateSection, rateRows, scopeFilter, courtFilter, subCategoryFilter]);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(visibleRows.length / rowsPerPage) - 1));
   const pageRows = visibleRows.slice(currentPage * rowsPerPage, currentPage * rowsPerPage + rowsPerPage);
 
@@ -161,7 +174,7 @@ export default function QuotationAdmin({ user, onClose }) {
       setEditing(null);
       setSavedRowNumber(result.rowNumber || null); setFocusSaved(true);
       setSaveMessage(result.rowNumber ? `Saved row ${result.rowNumber}.` : 'Saved.');
-      await load(table === 'rates' ? result.rowNumber : null, rowsPerPage, rateCatalog);
+      await load(['rates', 'equipment'].includes(table) ? result.rowNumber : null, rowsPerPage, rateCatalog);
     } catch (err) { setError(err.message); }
     finally { setSaving(false); }
   };
@@ -194,6 +207,15 @@ export default function QuotationAdmin({ user, onClose }) {
   });
 
   const renderEditor = (header) => {
+    if (table === 'equipment' && /^image(s|url| url)?$/i.test(header)) {
+      const image = quotationImageDisplay({ imageUrl: editing?.[header], imagePreviewUrl: editing?.__imagePreviewUrl });
+      return <Box key={header} sx={{ gridColumn: '1 / -1', border: '1px solid #dbe3ef', borderRadius: 2, p: 1.5 }}>
+        <Typography fontWeight={700} variant="subtitle2" sx={{ mb: 1 }}>Equipment image</Typography>
+        {image && <Box component="img" src={image} alt="Equipment image" sx={{ width: 120, height: 90, objectFit: 'contain', display: 'block', mb: 1 }} />}
+        <QuotationImageUpload disabled={saving || imageUploading} onBusy={setImageUploading} onUploaded={patch => setEditing(current => ({ ...current, [header]: patch.imageUrl, __imagePreviewUrl: patch.imagePreviewUrl }))} label={image ? 'Replace image' : 'Attach image'} />
+        {image && <Button size="small" color="error" disabled={saving || imageUploading} onClick={() => setEditing(current => ({ ...current, [header]: '', __imagePreviewUrl: '' }))}>Remove image</Button>}
+      </Box>;
+    }
     const linked = Boolean(footballCatalogueKey(editing));
     if (linked && ['Category', 'Sub Category', 'Item Code', 'Scope', 'System', 'Rate', 'Description', 'Source/Comment'].includes(header)) return <TextField
       key={header} disabled label={header} value={text(editing?.[header])} helperText={header === 'Rate' ? 'Maintained in Equipment BD' : undefined} fullWidth />;
@@ -208,7 +230,7 @@ export default function QuotationAdmin({ user, onClose }) {
     return <TextField key={header} label={header} value={text(editing?.[header])} onChange={event => updateEditorField(header, event.target.value)} multiline={/description|notes|comment|terms|equipment|flooring/i.test(header)} minRows={/description|notes|comment|terms|equipment|flooring/i.test(header) ? 3 : 1} fullWidth />;
   };
 
-  return <Box sx={{ minHeight: '100vh', width: '100%', minWidth: 0, bgcolor: '#f6f8fb', p: { xs: 1.5, md: 3 } }}>
+  return <Box className="quotation-admin" sx={{ fontFamily: 'Montserrat, Arial, sans-serif', minHeight: '100vh', width: '100%', minWidth: 0, bgcolor: '#f6f8fb', p: { xs: 1.5, md: 3 } }}>
     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 2 }}>
       <Box><Typography variant="h5" fontWeight={800}>Quotation Administration</Typography>
         <Typography variant="body2" color="text.secondary">Manage the source data used by every quotation type.</Typography></Box>
@@ -216,7 +238,7 @@ export default function QuotationAdmin({ user, onClose }) {
     </Box>
 
     <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
-      {TABLES.map(item => <Button key={item.key} variant={table === item.key ? 'contained' : 'outlined'} disabled={saving || togglingDefault} onClick={() => { setTable(item.key); setSearch(''); setRateSection('All'); setScopeFilter('All'); setSaveMessage(''); setSavedRowNumber(null); }}>{item.label}</Button>)}
+      {TABLES.map(item => <Button key={item.key} variant={table === item.key ? 'contained' : 'outlined'} disabled={saving || togglingDefault} onClick={() => { setTable(item.key); setSearch(''); setCourtFilter(''); setSubCategoryFilter(''); setRateSection('All'); setScopeFilter('All'); setSaveMessage(''); setSavedRowNumber(null); }}>{item.label}</Button>)}
     </Box>
 
     <Paper sx={{ width: '100%', minWidth: 0, border: '1px solid #dbe3ef', overflow: 'hidden' }}>
@@ -231,11 +253,19 @@ export default function QuotationAdmin({ user, onClose }) {
             </Select>
           </FormControl>}
           {table === 'rates' && <TextField select size="small" label="Scope" value={scopeFilter} sx={{ minWidth: 150 }} onChange={event => { setScopeFilter(event.target.value); setPage(0); }}>
-            {['All', 'Football Field'].map(scope => <MenuItem key={scope} value={scope}>{scope}</MenuItem>)}
+            {['All', ...scopeOptions.filter(scope => scope !== 'All')].map(scope => <MenuItem key={scope} value={scope}>{scope}</MenuItem>)}
           </TextField>}
           {table === 'rates' && <TextField select size="small" label="Rate section"  value={rateSection} sx={{ minWidth: 170 }} onChange={event => { setRateSection(event.target.value); setPage(0); }}>
             {['All', 'Non-standard', 'Standard'].map(section => <MenuItem key={section} value={section}>{section}</MenuItem>)}
           </TextField>}
+          {table === 'equipment' && <>
+            <TextField select size="small" label="Court / Sport" value={courtFilter} sx={{ minWidth: 165 }} onChange={event => { setCourtFilter(event.target.value); setSubCategoryFilter(''); setPage(0); }}>
+              <MenuItem value="">All courts</MenuItem>{courtOptions.map(court => <MenuItem key={court} value={court}>{court}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" label="Sub Category" value={subCategoryFilter} sx={{ minWidth: 165 }} onChange={event => { setSubCategoryFilter(event.target.value); setPage(0); }}>
+              <MenuItem value="">All sub categories</MenuItem>{subCategoryOptions.map(sub => <MenuItem key={sub} value={sub}>{sub}</MenuItem>)}
+            </TextField>
+          </>}
           <TextField size="small" label="Search" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} />
           {table === 'rates' && <Button variant="outlined" disabled={loading || togglingDefault} onClick={() => { load(savedRowNumber, rowsPerPage, rateCatalog); refreshRateCatalog(); }}>Refresh</Button>}
           <Button variant="contained" startIcon={<AddCircleOutline />} disabled={loading || togglingDefault} onClick={() => { setError(''); setEditing(Object.fromEntries(editableHeaders.map(header => [header, table === 'rates' ? ({ 'Include Default': rateSection === 'Non-standard' ? 'No' : 'Yes', System: 'ALL', 'Qty Driver': 'MANUAL' }[header] || '') : '']))); }}>Add Row</Button></Box>
@@ -246,29 +276,34 @@ export default function QuotationAdmin({ user, onClose }) {
       {table === 'rates' && rateCatalogError && <Alert severity="warning" sx={{ mx: 2, mb: 2 }}>{rateCatalogError}</Alert>}
       {error && <Alert severity="error" sx={{ mx: 2, mb: 2 }}>{error}</Alert>}
       {loading ? <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress size={26} /></Box> : <>
-        <TableContainer className="quotation-admin-table-scroll" sx={adminTableScrollSx}><Table stickyHeader size="small" sx={{ width: 'max-content', minWidth: '100%', tableLayout: 'auto' }}>
-          <TableHead><TableRow>{displayHeaders.map(header => <TableCell key={header} sx={{ minWidth: wideHeader(header) ? 420 : 140, fontWeight: 800, bgcolor: '#eef4ff', ...(table === 'rates' && header === 'Include Default' ? { position: 'sticky', left: 0, zIndex: 5, minWidth: 80 } : {}) }}>{table === 'rates' && header === 'Include Default' ? 'Default' : header}</TableCell>)}<TableCell sx={{ minWidth: 100, bgcolor: '#eef4ff' }} /></TableRow></TableHead>
+        <TableContainer className="quotation-admin-table-scroll" sx={adminTableScrollSx}><Table className="quotation-admin-table" stickyHeader size="small" sx={{ width: 'max-content', minWidth: '100%', tableLayout: 'auto' }}>
+          <TableHead><TableRow>{table === 'equipment' && <TableCell sx={{ position: 'sticky', left: 0, zIndex: 6, minWidth: 86, bgcolor: '#eef4ff' }}>Edit</TableCell>}{displayHeaders.map(header => <TableCell key={header} sx={{ minWidth: wideHeader(header) ? 420 : 140, fontWeight: 800, bgcolor: '#eef4ff', ...(table === 'rates' && header === 'Include Default' ? { position: 'sticky', left: 0, zIndex: 5, minWidth: 80 } : {}) }}>{table === 'rates' && header === 'Include Default' ? 'Default' : header}</TableCell>)}{table !== 'equipment' && <TableCell sx={{ minWidth: 100, bgcolor: '#eef4ff' }} />}</TableRow></TableHead>
           <TableBody>{pageRows.map(row => <TableRow key={row.__rowNumber || row.__catalogKey} hover selected={Number(row.__rowNumber) === savedRowNumber} ref={focusSaved && Number(row.__rowNumber) === savedRowNumber ? el => { if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } : undefined}>
+            {table === 'equipment' && <TableCell sx={{ position: 'sticky', left: 0, zIndex: 2, minWidth: 86, bgcolor: '#fff' }}><Button size="small" startIcon={<EditOutlined />} onClick={() => { setError(''); setEditing({ ...row }); }}>Edit</Button></TableCell>}
             {displayHeaders.map(header => <TableCell key={header} sx={{ minWidth: wideHeader(header) ? 420 : 140, maxWidth: 720, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.45, ...(table === 'rates' && header === 'Include Default' ? { position: 'sticky', left: 0, zIndex: 2, minWidth: 80, bgcolor: '#fff' } : {}) }}>{table === 'rates' && header === 'Include Default' ? <Checkbox size="small" checked={defaultChecked(row)}
               disabled={togglingDefault || saving || needsRefresh || (Boolean(row.__catalogMissing) && !defaultChecked(row))}
               inputProps={{ 'aria-label': `Include ${row.Item} by default` }}
               onChange={event => toggleDefault(row, event.target.checked)} />
               : header === 'Rate' && row.__catalogKey && text(row.Rate) === '' ? 'Price not set'
               : header === 'Unit' && row.__catalogKey && !text(row.Unit) ? 'Set unit'
+              : table === 'equipment' && /^image(s|url| url)?$/i.test(header)
+                ? quotationImageDisplay({ imageUrl: row[header] }) ? <Box component="img" src={quotationImageDisplay({ imageUrl: row[header] })} alt="Equipment image" sx={{ width: 64, height: 48, objectFit: 'contain' }} /> : 'No image'
+              : table === 'equipment' && wideHeader(header)
+                ? <Box title={text(row[header])} sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{text(row[header])}</Box>
               : text(row[header])}</TableCell>)}
-            <TableCell sx={{ minWidth: 100 }}><Button size="small" disabled={togglingDefault || saving} startIcon={<EditOutlined />} onClick={() => { setError(''); setEditing({ ...row }); }}>Edit</Button></TableCell>
+            {table !== 'equipment' && <TableCell sx={{ minWidth: 100 }}><Button size="small" disabled={togglingDefault || saving} startIcon={<EditOutlined />} onClick={() => { setError(''); setEditing({ ...row }); }}>Edit</Button></TableCell>}
           </TableRow>)}</TableBody>
         </Table></TableContainer>
         <TablePagination component="div" count={visibleRows.length} page={currentPage} onPageChange={(_, value) => setPage(value)} rowsPerPage={rowsPerPage} onRowsPerPageChange={e => { setRowsPerPage(Number(e.target.value)); setPage(0); }} rowsPerPageOptions={[10, 20, 50]} />
       </>}
     </Paper>
 
-    <Dialog open={Boolean(editing)} onClose={() => !saving && setEditing(null)} fullWidth maxWidth="md">
+    <Dialog open={Boolean(editing)} onClose={() => !saving && !imageUploading && setEditing(null)} fullWidth maxWidth="md">
       <DialogTitle>{editing?.__rowNumber ? `Edit ${TABLES.find(item => item.key === table)?.label}` : `Add ${TABLES.find(item => item.key === table)?.label} row`}</DialogTitle>
       <DialogContent dividers sx={{ maxHeight: '70vh', overflowY: 'auto' }}>{error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}<Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, pt: 1 }}>
         {editableHeaders.map(renderEditor)}
       </Box></DialogContent>
-      <DialogActions><Button onClick={() => setEditing(null)} disabled={saving}>Cancel</Button><Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button></DialogActions>
+      <DialogActions><Button onClick={() => setEditing(null)} disabled={saving || imageUploading}>Cancel</Button><Button variant="contained" onClick={save} disabled={saving || imageUploading}>{saving ? 'Saving…' : 'Save'}</Button></DialogActions>
     </Dialog>
   </Box>;
 }

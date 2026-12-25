@@ -1,3 +1,5 @@
+import { autoQuotationImage } from '../utils/quotationImageMatch.js';
+import { quotationCatalogOptions } from '../utils/quotationCatalogPicker.js';
 import { footballCatalogueKey } from '../utils/footballRateCatalogue.js';
 const clean = value => String(value ?? '').trim();
 
@@ -144,6 +146,7 @@ export function athleticOptionalRates(rateLibrary = [], config = {}) {
 
 export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context = {}, catalog = {}) {
   const seenFootball = new Set();
+  const imageOptions = quotationCatalogOptions(catalog);
   return rateLibrary.flatMap((libraryRow, index) => {
     if (!athleticRateApplies(libraryRow, config, index)) return [];
     if (libraryRow.__catalogKey) {
@@ -160,7 +163,7 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
     const factor = driver.toUpperCase() === 'MANUAL' && numberValue(factorValue) === 0 ? '' : numberValue(factorValue);
     const qty = athleticQuantity(driver, factor, athleticRowContext(libraryRow, context));
     const rowNumber = numberValue(libraryRow.__rowNumber) || index + 2;
-    return [{
+    const row = {
       source: 'rate-library',
       libraryKey: athleticRateKey(libraryRow, index),
       libraryRowNumber: rowNumber,
@@ -187,10 +190,12 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
       desc: clean(pick(libraryRow, ['Description'])) || catalogItem?.desc || libraryItem,
       descHtml: '',
       imageUrl: catalogItem?.imageUrl || clean(pick(libraryRow, ['Images', 'Image URL', 'ImageURL'])),
+      imagePreviewUrl: catalogItem?.imagePreviewUrl || '',
       itemType: normalized(pick(libraryRow, ['Scope'])) === 'equipment' || (isFootballFieldScope(pick(libraryRow, ['Scope'])) && catalogItem?.itemType === 'Equipment') ? 'Equipment' : 'Non Equipment',
       freight: clean(pick(libraryRow, ['Freight'])),
       installation: clean(pick(libraryRow, ['Installation'])),
-    }];
+    };
+    return [autoQuotationImage(row, imageOptions, { athletic: true })];
   });
 }
 
@@ -216,7 +221,9 @@ export function reconcileAthleticRows(existingRows = [], generatedRows = [], exc
       footballRateMissing: row.footballRateMissing,
       qtyDriver: existing.calculationEdited ? existing.qtyDriver : row.qtyDriver,
       factor: existing.calculationEdited ? existing.factor : row.factor,
-      imageUrl: existing.imageMappingEdited || existing.imageUrl ? existing.imageUrl : row.imageUrl,
+      imageUrl: existing.imageMappingEdited || existing.imageRemoved ? existing.imageUrl : (row.imageUrl || existing.imageUrl),
+      imagePreviewUrl: existing.imageMappingEdited || existing.imageRemoved ? existing.imagePreviewUrl :
+        row.imageUrl ? (row.imagePreviewUrl || (row.imageUrl === existing.imageUrl ? existing.imagePreviewUrl : '')) : existing.imagePreviewUrl,
       unit: existing.unitEdited ? existing.unit : row.unit,
       desc: existing.descEdited ? existing.desc : row.desc,
       descHtml: existing.descEdited ? existing.descHtml : row.descHtml,

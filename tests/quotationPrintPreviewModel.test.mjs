@@ -67,3 +67,13 @@ test('print-template metadata denies unsigned sessions before reading customer-f
  assert.equal(body.ok,false);
  assert.equal(body.data,undefined);
 });
+
+test('signed catalogue and uploaded photos use the private preview endpoint, removed photos stay removed',()=>{
+ const imageUrl='https://drive.google.com/file/d/123456789012345678901234567890/view';
+ const imagePreviewUrl='/api/quotations?action=previewUploadedImage&token=mock-token';
+ const items=[{itemCode:'SIGNED',imageUrl,imagePreviewUrl,qty:1,rate:100},{itemCode:'REMOVED',imageUrl,imagePreviewUrl,imageRemoved:true,qty:1,rate:100}];
+ const model=printPreviewModel({rows:items});
+ assert.equal(model.items[0].previewImage,imagePreviewUrl);
+ assert.equal(model.items[1].previewImage,'');
+ assert.equal(printPreviewModel({sets:[{items:[{item:'Project item',imageUrl,imagePreviewUrl,qty:1,rate:100}]}]}).items[0].previewImage,imagePreviewUrl);
+});

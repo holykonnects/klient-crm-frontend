@@ -13,7 +13,7 @@ export default function QuotationChargeField({ label, value, onChange, sx, disab
     <Autocomplete disabled={disabled} freeSolo options={['Excluded', 'Extra', 'Included']} value={treatment}
       inputValue={treatment} onInputChange={(_, input, reason) => { if (reason === 'input' || reason === 'clear') onChange(input); }}
       onChange={(_, selected) => onChange(String(selected ?? ''))}
-      renderInput={params => <TextField {...params} fullWidth size="small" placeholder="Choose or type terms"
+      renderInput={params => <TextField {...params} fullWidth size="small" label={label?.split(" for item")[0]} placeholder="Choose or type terms"
         inputProps={{ ...params.inputProps, 'aria-label': label }} sx={sx} />} />
     {extra && <TextField fullWidth size="small" disabled={disabled} label={allItems ? 'Total charge (₹)' : 'Extra amount (₹)'}
       value={amount} inputProps={{ inputMode: 'decimal', 'aria-label': label + ' amount (₹)' }}

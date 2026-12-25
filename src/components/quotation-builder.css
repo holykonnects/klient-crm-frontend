@@ -77,3 +77,105 @@ table.athletic-quotation-items td[data-column="unit"] .MuiSelect-select {
   padding-left: 8px;
   padding-right: 24px;
 }
+
+/* Responsive editing grid: no horizontal scroll or drag-and-drop required. */
+.quotation-line-main {
+  display: grid;
+  grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.85fr) minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.1fr) minmax(78px, .75fr) 36px;
+  grid-template-areas: "item unit quantity rate amount position remove";
+  gap: 10px;
+  align-items: start;
+}
+@media (max-width: 1199px) {
+  .quotation-line-main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(78px, .7fr) 36px;
+    grid-template-areas: "item item item position remove" "unit quantity rate amount amount";
+  }
+}
+@media (max-width: 600px) {
+  .quotation-line-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 42px;
+    grid-template-areas: "item item item" "unit quantity quantity" "rate amount amount" "position position remove";
+    gap: 9px;
+  }
+  .quotation-line-main .MuiInputBase-root { min-height: 44px; }
+}
+section[aria-label^="Quotation line "] { container-type: inline-size; }
+@container (max-width: 890px) {
+  .quotation-line-main {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(78px, .7fr) 36px;
+    grid-template-areas: "item item item position remove" "unit quantity rate amount amount";
+  }
+}
+@container (max-width: 480px) {
+  .quotation-line-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 42px;
+    grid-template-areas: "item item item" "unit quantity quantity" "rate amount amount" "position position remove";
+  }
+}
+/* Equipment BD / rate library align with Rido's Montserrat table system. */
+.quotation-admin .quotation-admin-table .MuiTableCell-root {
+  font-family: Montserrat, Arial, sans-serif !important;
+  font-size: 11px;
+  max-width: none;
+  line-height: 1.45;
+  vertical-align: middle;
+  text-align: left;
+}
+.quotation-admin .quotation-admin-table .MuiTableHead-root .MuiTableCell-root {
+  color: #334155;
+  background: #eef4ff;
+  font-weight: 700;
+}
+.quotation-admin .quotation-admin-table .MuiTableBody-root .MuiTableCell-root {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Keep the scoped admin table intact on handheld widths, with one scroll surface. */
+.quotation-admin table.quotation-admin-table.MuiTable-root {
+  display: table;
+  min-width: 100%;
+  table-layout: auto;
+}
+.quotation-admin table.quotation-admin-table .MuiTableHead-root {
+  display: table-header-group; width: auto; min-width: 0;
+}
+.quotation-admin table.quotation-admin-table .MuiTableBody-root {
+  display: table-row-group; width: auto; min-width: 0;
+}
+.quotation-admin table.quotation-admin-table .MuiTableRow-root {
+  display: table-row;
+}
+
+/* Default quote sheet keeps only the data needed to build the next line. */
+.quotation-simple-line {
+  display: grid;
+  grid-template-columns: minmax(0, 2.3fr) minmax(76px, .8fr) minmax(76px, .8fr) minmax(98px, 1.05fr) minmax(80px, .95fr) 58px 38px;
+  grid-template-areas: "item unit quantity rate amount photo more";
+  align-items: center;
+  gap: 9px;
+}
+@media (max-width: 1199px) {
+  .quotation-simple-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 58px 38px;
+    grid-template-areas: "item item item photo more" "unit quantity rate amount amount";
+  }
+}
+@container (max-width: 880px) {
+  .quotation-simple-line {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 58px 38px;
+    grid-template-areas: "item item item photo more" "unit quantity rate amount amount";
+  }
+}
+@media (max-width: 600px) {
+  .quotation-simple-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 58px 38px;
+    grid-template-areas: "item item photo more" "unit quantity quantity quantity" "rate amount amount amount";
+  }
+}
+@container (max-width: 450px) {
+  .quotation-simple-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 58px 38px;
+    grid-template-areas: "item item photo more" "unit quantity quantity quantity" "rate amount amount amount";
+  }
+}

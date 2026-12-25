@@ -67,5 +67,5 @@ export function setQuoteTotals(sets, gstPct) {
   const installation = quotationCommercialSummary(items, 'installation').amount;
   const taxable = subtotal + freight + installation;
   const gst = taxable * ((Number(gstPct) || 0) / 100);
-  return { subtotal, freight, installation, gst, grand: Math.round(taxable + gst) };
+  return { subtotal, freight, installation, gst, grand: Math.ceil(taxable + gst) };
 }

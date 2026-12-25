@@ -1,4 +1,5 @@
 import { quotationOutputRows } from './quotationOutput.js';
+import { quotationImageDisplay } from './quotationImageDisplay.js';
 import { quotationCommercialSummary, quotationPrintableCommercial } from './quotationCommercials.js';
 
 // New Template prints E:L. Only G and H are combined; all other proportions
@@ -62,7 +63,7 @@ export function printPreviewModel({ quoteType = 'standard', rows = [], pricing =
     return {
       ...row, serial: i + 1, itemLabel: row.displayItem || row.libraryItem || row.itemCode || (quoteType === 'athletic' ? 'Manual athletic item' : ''),
       description: row.descOverride || row.description || row.desc || '',
-      previewImage: printImageUrl(row.imageUrl), qty, rate, amount: qty * rate,
+      previewImage: row.imageRemoved ? '' : (quotationImageDisplay(row) || printImageUrl(row.imageUrl)), qty, rate, amount: qty * rate,
     };
   });
   const equipment = items.filter(r => r.itemType !== 'Non Equipment').reduce((s,r) => s+r.amount,0);

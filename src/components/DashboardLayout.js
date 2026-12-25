@@ -44,6 +44,7 @@ import {
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { ownershipRequest } from './OwnershipActions';
+import RidoAssistant from './RidoAssistant';
 
 const drawerWidth = 240;
 const cornflowerBlue = '#6495ED';
@@ -310,6 +311,7 @@ function DashboardLayout({ children }) {
       >
         {children}
       </Box>
+      <RidoAssistant key={user?.username} user={user} />
     </Box>
   );
 }

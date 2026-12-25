@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Simulate } from "react-dom/test-utils";
 import SharedExpenseForm from "./SharedExpenseForm";
 
-test("custom split captures separate row particulars and amounts and calculates the total", async () => {
+test.each(["equal", "custom"])("%s split keeps one Particular and records Details per cost sheet", async (mode) => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -33,34 +33,42 @@ test("custom split captures separate row particulars and amounts and calculates 
   global.crypto = { randomUUID:() => "00000000-0000-4000-8000-000000000004" };
   try {
     await act(async () => root.render(<SharedExpenseForm ref={ref} options={options} validation={validation} onSave={onSave} busy={false} />));
-    act(() => button("Custom split").click());
-    expect(inputByLabel("Total expense incl. GST")).toBeNull();
     edit(inputByLabel("Person / paid to"), "Supervisor");
     select("Head-Name", "Travel");
     select("Payment-Status", "Paid");
+    edit(inputByLabel("Particular"), "Site supervisor travel");
+    edit(inputByLabel("Total expense incl. GST"), "482.33");
     const search = inputByLabel("Search sites");
     edit(search,"Andheri");
     act(() => Simulate.click([...document.querySelectorAll('[role="option"]')].find(el=>el.textContent.includes("Andheri"))));
     edit(search,"Pune");
     act(() => Simulate.click([...document.querySelectorAll('[role="option"]')].find(el=>el.textContent.includes("Pune"))));
-    edit(get("Particulars for CS-1"),"Travel");
-    edit(get("Amount for CS-1"),"125.55");
-    edit(get("Amount for CS-2"),"356.78");
-    await act(async () => ref.current.submit());
-    expect(onSave).not.toHaveBeenCalled();
-    expect(host.textContent).toMatch(/Enter particulars for site 2/);
-    edit(get("Particulars for CS-2"),"Site delivery");
-    expect(host.querySelector('[data-testid="custom-expense-total"]').textContent).toContain("482.33");
-    act(() => button("Equal split").click());
-    expect(get("Particulars for CS-1")).toBeNull();
-    act(() => button("Custom split").click());
-    expect(get("Particulars for CS-1").value).toBe("Travel");
-    expect(get("Particulars for CS-2").value).toBe("Site delivery");
+    edit(get("Details for CS-1"),"Andheri taxi");
+    edit(get("Details for CS-2"),"Pune site visit");
+    expect(inputByLabel("Particular").value).toBe("Site supervisor travel");
+    expect(get("Amount for CS-1").textContent).toContain("241.17");
+    expect(get("Amount for CS-2").textContent).toContain("241.16");
+    act(() => button("Custom amount").click());
+    expect(get("Details for CS-1").value).toBe("Andheri taxi");
+    expect(get("Details for CS-2").value).toBe("Pune site visit");
+    edit(get("Share of CS-1"),"125.55");
+    edit(get("Share of CS-2"),"355.78");
+    if (mode === "custom") {
+      await act(async () => ref.current.submit());
+      expect(onSave).not.toHaveBeenCalled();
+      expect(host.textContent).toMatch(/add up exactly/);
+    }
+    edit(get("Share of CS-2"),"356.78");
+    if (mode === "equal") act(() => button("Equal split").click());
+    expect(get("Details for CS-1").value).toBe("Andheri taxi");
+    expect(get("Details for CS-2").value).toBe("Pune site visit");
+    expect(inputByLabel("Particular").value).toBe("Site supervisor travel");
+    expect(inputByLabel("Total expense incl. GST").value).toBe("482.33");
     await act(async () => ref.current.submit());
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
-      splitMode:"custom", expense:expect.objectContaining({"Expense Paid To":"Supervisor",Particular:"","Total Amount":"482.33"}),
-      allocations:[{costSheetId:"CS-1",particular:"Travel",amount:"125.55"},{costSheetId:"CS-2",particular:"Site delivery",amount:"356.78"}]
+      splitMode:mode, expense:expect.objectContaining({"Expense Paid To":"Supervisor",Particular:"Site supervisor travel","Total Amount":"482.33"}),
+      allocations:[{costSheetId:"CS-1",details:"Andheri taxi",amount:"125.55"},{costSheetId:"CS-2",details:"Pune site visit",amount:"356.78"}]
     }));
   } finally {
     act(() => root.unmount());host.remove();jest.restoreAllMocks();

@@ -347,12 +347,12 @@ function templateWrappedLines(text, columnWidth, fontSize) {
     return total + lines;
   }, 0) || 1;
 }
-function templateDescriptionLayout(item = {}, columnWidth, fontSize = 10, itemWidth) {
+function templateDescriptionLayout(item = {}, columnWidth, fontSize = 10, itemWidth, lineHeight = 1.7) {
   const text = templateRichCell(item.descHtml, item.descOverride || item.description || item.desc).userEnteredValue.stringValue;
   const imageHeight = quotationImageReference(item.imageUrl) ? 160 : 60;
   const wrappedLines = templateWrappedLines(text, columnWidth, fontSize);
   const itemLines = templateWrappedLines(item.displayItem || item.libraryItem || item.itemCode || "", itemWidth, fontSize);
-  return { fontSize, height: Math.max(60, imageHeight, Math.ceil(24 + Math.max(wrappedLines, itemLines) * fontSize * 1.7)), wrappedLines };
+  return { fontSize, height: Math.max(60, imageHeight, Math.ceil(24 + Math.max(wrappedLines, itemLines) * fontSize * lineHeight)), wrappedLines };
 }
 function templateItemRowHeight(item = {}) {
   return templateDescriptionLayout(item).height;
@@ -386,7 +386,7 @@ export function templateContinuationRows(items, columnWidths, layout, imageDimen
     let first = true;
     do {
       const rowItem = first ? item : { displayItem: "Continued" };
-      const fits = end => templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: text.slice(start, end), desc: undefined }, descriptionWidth, fontSize, itemWidth).height <= Math.max(200, maxHeight - (first ? photoHeight : 0));
+      const fits = end => templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: text.slice(start, end), desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.45).height <= Math.max(200, maxHeight - (first ? photoHeight : 0));
       let end = text.length;
       if (end > start && !fits(end)) {
         let lo = start + 1, hi = end, best = start + 1;
@@ -408,7 +408,7 @@ export function templateContinuationRows(items, columnWidths, layout, imageDimen
       ];
       const part = text.slice(start, end);
       const descriptionCell = { userEnteredValue: { stringValue: part }, textFormatRuns: part ? runs : [] };
-      const rowLayout = templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: part, desc: undefined }, descriptionWidth, fontSize, itemWidth);
+      const rowLayout = templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: part, desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.45);
       rows.push({ item: rowItem, originalIndex:index, serial:index+1, kind: first ? "details" : "continuation", primary: first && !hasPhoto, continuation:!first, descriptionCell, layout:rowLayout });
       first = false;
       start = end;
@@ -586,7 +586,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
         range: { ...mergedRange, endColumnIndex: 7 },
         rows: [{ values: [{
           ...descriptionCell,
-          userEnteredFormat: { wrapStrategy: "WRAP", horizontalAlignment: "LEFT", verticalAlignment: "MIDDLE",
+          userEnteredFormat: { wrapStrategy: "WRAP", horizontalAlignment: "LEFT", verticalAlignment: "TOP",
             padding: { top: 6, bottom: 6, left: 6, right: 6 }, textFormat: { fontFamily: "Montserrat", fontSize: rowLayout.fontSize } },
         }] }],
         fields: "userEnteredValue,textFormatRuns,userEnteredFormat.wrapStrategy,userEnteredFormat.horizontalAlignment,userEnteredFormat.verticalAlignment,userEnteredFormat.padding,userEnteredFormat.textFormat.fontFamily,userEnteredFormat.textFormat.fontSize",

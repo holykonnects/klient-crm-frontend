@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, Drawer, Fab, IconButton, Paper, TextField, Typography } from '@mui/material';
-import SmartToyOutlined from '@mui/icons-material/SmartToyOutlined';
+import SportsBasketballRounded from '@mui/icons-material/SportsBasketballRounded';
 import CloseOutlined from '@mui/icons-material/CloseOutlined';
 import SendOutlined from '@mui/icons-material/SendOutlined';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -43,12 +43,12 @@ export default function RidoAssistant({user}){
   return <>
     <Fab aria-label="Rido Assistant" variant="extended" onClick={()=>setOpen(true)} color="primary"
       sx={{position:'fixed',bottom:{xs:16,md:24},right:{xs:16,md:24},zIndex:1190,bgcolor:'#2563eb',textTransform:'none',fontFamily:'Montserrat, sans-serif',fontWeight:700,minWidth:44,height:48,px:{xs:1.5,md:2},boxShadow:'0 6px 18px #1e40af33'}}>
-      <SmartToyOutlined sx={{mr:{xs:0,sm:.75}}}/><Box component="span" sx={{display:{xs:'none',sm:'inline'}}}>Assistant</Box>
+      <SportsBasketballRounded sx={{mr:{xs:0,sm:.75},color:'#ffb457',fontSize:26}}/><Box component="span" sx={{display:{xs:'none',sm:'inline'}}}>Assistant</Box>
     </Fab>
     <Drawer anchor="right" open={open} onClose={()=>setOpen(false)}
       PaperProps={{sx:{width:{xs:'100vw',sm:440},maxWidth:'100%',display:'flex',flexDirection:'column',fontFamily:'Montserrat,sans-serif',bgcolor:'#f4f7fb'}}}>
       <Box sx={{px:2,py:1.5,display:'flex',alignItems:'center',gap:1,bgcolor:'#fff',borderBottom:'1px solid #dbe3ef'}}>
-        <SmartToyOutlined color="primary"/><Box sx={{flex:1,minWidth:0}}><Typography fontWeight={800}>Rido Assistant</Typography><Typography variant="caption" color="text.secondary">Internal pilot · {user?.username}</Typography></Box>
+        <SportsBasketballRounded sx={{color:'#e67e22',fontSize:28}}/><Box sx={{flex:1,minWidth:0}}><Typography fontWeight={800}>Rido Assistant</Typography><Typography variant="caption" color="text.secondary">Internal pilot · {user?.username}</Typography></Box>
         <Button size="small" disabled={busy} onClick={restart}>New chat</Button>
         <IconButton aria-label="Close assistant" onClick={()=>setOpen(false)}><CloseOutlined/></IconButton>
       </Box>

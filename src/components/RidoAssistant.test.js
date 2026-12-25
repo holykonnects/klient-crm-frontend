@@ -12,7 +12,8 @@ test('internal assistant previews lead draft and hands off to existing Add Lead 
  const Destination=()=>{const x=useLocation();return <div data-testid="handoff">{x.state?.assistantLeadDraft?.Company}</div>;};
  try{
   await act(async()=>root.render(<MemoryRouter><RidoAssistant user={{username:'Asha',role:'End User',pageAccess:['Add Lead']}}/><Routes><Route path="/add-lead" element={<Destination/>}/></Routes></MemoryRouter>));
-  const fab=host.querySelector('[aria-label="Rido Assistant"]');await act(async()=>fab.click());
+  const fab=host.querySelector('[aria-label="Rido Assistant"]');expect(fab.querySelector('[data-testid="SportsBasketballRoundedIcon"]')).toBeTruthy();await act(async()=>fab.click());
+  expect(document.querySelectorAll('[data-testid="SportsBasketballRoundedIcon"]')).toHaveLength(2);
   const input=document.querySelector('input[aria-label="Message Rido Assistant"]');expect(input).toBeTruthy();
   await act(async()=>{
     const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;

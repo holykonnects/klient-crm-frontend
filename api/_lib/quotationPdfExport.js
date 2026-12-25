@@ -9,6 +9,7 @@ import { QUOTATION_CURRENCY_FORMAT } from "./quotationCurrency.js";
 import { formatQuotationQuantity, QUOTATION_QUANTITY_FORMAT } from "../../src/utils/quotationQuantity.js";
 import { downloadQuotationImage, quotationImageReference } from "./quotationImages.js";
 import { quotationChargeAmount, quotationCommercialLabel, quotationCommercialSummary, quotationPrintableCommercial } from "../../src/utils/quotationCommercials.js";
+import { quotationPercent } from "../../src/utils/quotationPercent.js";
 import { quotationOutputRows } from "../../src/utils/quotationOutput.js";
 import { QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COLUMNS, printPreviewModel, printMoney, printTextWidth, printFitFontSize } from "../../src/utils/quotationPrintPreviewModel.js";
 import { quotationGeneratedByEmail, quotationContactLine } from "../../src/utils/quotationAuthor.js";
@@ -153,8 +154,8 @@ export async function buildQuotationPdf(payload = {}) {
     y += height;
   }
   const pricing = payload.pricing || {};
-  const equipmentDiscount = equipmentSubtotal * (number(pricing.equipmentDiscountPct) / 100);
-  const nonEquipmentDiscount = nonEquipmentSubtotal * (number(pricing.nonEquipmentDiscountPct) / 100);
+  const equipmentDiscount = equipmentSubtotal * quotationPercent(pricing.equipmentDiscountPct, pricing.percentUnit);
+  const nonEquipmentDiscount = nonEquipmentSubtotal * quotationPercent(pricing.nonEquipmentDiscountPct, pricing.percentUnit);
   const discount = equipmentDiscount + nonEquipmentDiscount;
   const freight = quotationChargeAmount(pricing.freightAmount) + quotationCommercialSummary(items, 'freight').amount;
   const installation = quotationChargeAmount(pricing.installationAmount) + quotationCommercialSummary(items, 'installation').amount;
@@ -163,9 +164,9 @@ export async function buildQuotationPdf(payload = {}) {
   const taxable = equipmentTaxable + nonEquipmentTaxable;
   const gst = payload.quoteType === "project-set"
     ? (subtotal + freight + installation) * (number(payload.setQuotation?.gstPct) / 100)
-    : equipmentTaxable * (number(pricing.equipmentGstPct) / 100)
-    + nonEquipmentTaxable * (number(pricing.nonEquipmentGstPct) / 100)
-    + (freight + installation) * (number(pricing.freightInstallGstPct) / 100);
+    : equipmentTaxable * quotationPercent(pricing.equipmentGstPct, pricing.percentUnit)
+    + nonEquipmentTaxable * quotationPercent(pricing.nonEquipmentGstPct, pricing.percentUnit)
+    + (freight + installation) * quotationPercent(pricing.freightInstallGstPct, pricing.percentUnit);
   const totals = [["Subtotal", subtotal], ["Discount", -discount], ["Freight", templateCommercials(items, pricing, 'freight').value], ["Installation", templateCommercials(items, pricing, 'installation').value], ["GST", gst], ["Grand Total", Math.ceil(taxable + freight + installation + gst)]];
   if (y + totals.length * 22 + 55 > 570) pageHeader(true);
   const totalX = left + tableWidth - 220;
@@ -208,10 +209,6 @@ const ITEMS_START_ROW = 18;
 const ITEMS_END_ROW = 70;
 
 function templateRange(a1) { return `'${TEMPLATE_SHEET}'!${a1}`; }
-function templatePercent(value) {
-  const numeric = number(value);
-  return numeric > 1 ? numeric / 100 : numeric;
-}
 function templateDate(value) {
   const [year, month, day] = clean(value).split("-");
   return year && month && day ? `${day}/${month}/${year}` : clean(value);
@@ -283,6 +280,7 @@ function templatePricing(payload) {
   if (payload.quoteType !== "project-set") return payload.pricing || {};
   const gst = payload.setQuotation?.gstPct || 0;
   return {
+    percentUnit: "points",
     freightAmount: "", installationAmount: "", equipmentDiscountPct: 0, nonEquipmentDiscountPct: 0,
     equipmentGstPct: gst, nonEquipmentGstPct: gst, freightInstallGstPct: gst,
   };
@@ -507,9 +505,9 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     ["L71", "=SUM(L18:L70)"],
     ["E72", freight.label], ["L72", freight.value],
     ["E73", installation.label], ["L73", installation.value],
-    ["K74", templatePercent(pricing.nonEquipmentDiscountPct)], ["K75", templatePercent(pricing.equipmentDiscountPct)],
-    ["K76", templatePercent(pricing.nonEquipmentGstPct)], ["K77", templatePercent(pricing.equipmentGstPct)],
-    ["K78", templatePercent(pricing.freightInstallGstPct)],
+    ["K74", quotationPercent(pricing.nonEquipmentDiscountPct, pricing.percentUnit)], ["K75", quotationPercent(pricing.equipmentDiscountPct, pricing.percentUnit)],
+    ["K76", quotationPercent(pricing.nonEquipmentGstPct, pricing.percentUnit)], ["K77", quotationPercent(pricing.equipmentGstPct, pricing.percentUnit)],
+    ["K78", quotationPercent(pricing.freightInstallGstPct, pricing.percentUnit)],
     ["L74", '=SUMIF($M$18:$M$70,"Non Equipment",$L$18:$L$70)*$K$74'],
     ["L75", '=SUMIF($M$18:$M$70,"Equipment",$L$18:$L$70)*$K$75'],
     ["L76", '=(SUMIF($M$18:$M$70,"Non Equipment",$L$18:$L$70)-L74)*K76'],

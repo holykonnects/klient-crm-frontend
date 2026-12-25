@@ -1,3 +1,4 @@
+import { quotationPercent } from './quotationPercent.js';
 import { quotationOutputRows } from './quotationOutput.js';
 import { quotationImageDisplay } from './quotationImageDisplay.js';
 import { quotationContactLine } from './quotationAuthor.js';
@@ -49,8 +50,7 @@ export function printNumber(value) {
   const amount = Number(clean(value).replace(/[,₹%\s]/g, ''));
   return Number.isFinite(amount) ? amount : 0;
 }
-const percent = value => { const n = printNumber(value); return n > 1 ? n / 100 : n; };
-export const printPercentLabel = value => `${Number((percent(value)*100).toFixed(2))}%`;
+export const printPercentLabel = (value, unit) => `${Number((quotationPercent(value, unit)*100).toFixed(2))}%`;
 export const printMoney = value => `₹ ${printNumber(value).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 export const printTitle = meta => (clean(meta.quotationTitle || meta.quotationNo || meta.clientName) || 'Quotation').replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ');
 
@@ -73,6 +73,7 @@ export function printImageUrl(value) {
 export function printPreviewModel({ quoteType = 'standard', rows = [], pricing = {}, sets, gstPct } = {}) {
   const projects = Array.isArray(sets);
   const quotePricing = projects ? {
+    percentUnit: 'points',
     freightAmount: '', installationAmount: '', equipmentDiscountPct: 0, nonEquipmentDiscountPct: 0,
     equipmentGstPct: gstPct, nonEquipmentGstPct: gstPct, freightInstallGstPct: gstPct,
   } : pricing;
@@ -97,21 +98,21 @@ export function printPreviewModel({ quoteType = 'standard', rows = [], pricing =
   const installation = quotationPrintableCommercial(quotationCommercialSummary(items, 'installation'), 'Installation', quotePricing.installationAmount);
   const numericCharge = value => typeof value === 'number' ? value : 0;
   const freightInstall = numericCharge(freight.value) + numericCharge(installation.value);
-  const nonEquipmentDiscount = nonEquipment * percent(quotePricing.nonEquipmentDiscountPct);
-  const equipmentDiscount = equipment * percent(quotePricing.equipmentDiscountPct);
-  const nonEquipmentGst = (nonEquipment - nonEquipmentDiscount) * percent(quotePricing.nonEquipmentGstPct);
-  const equipmentGst = (equipment - equipmentDiscount) * percent(quotePricing.equipmentGstPct);
-  const freightGst = freightInstall * percent(quotePricing.freightInstallGstPct);
+  const nonEquipmentDiscount = nonEquipment * quotationPercent(quotePricing.nonEquipmentDiscountPct, quotePricing.percentUnit);
+  const equipmentDiscount = equipment * quotationPercent(quotePricing.equipmentDiscountPct, quotePricing.percentUnit);
+  const nonEquipmentGst = (nonEquipment - nonEquipmentDiscount) * quotationPercent(quotePricing.nonEquipmentGstPct, quotePricing.percentUnit);
+  const equipmentGst = (equipment - equipmentDiscount) * quotationPercent(quotePricing.equipmentGstPct, quotePricing.percentUnit);
+  const freightGst = freightInstall * quotationPercent(quotePricing.freightInstallGstPct, quotePricing.percentUnit);
   const grand = Math.ceil(subTotal + freightInstall + nonEquipmentGst + equipmentGst + freightGst - nonEquipmentDiscount - equipmentDiscount);
   return {
     items, grand, summary: [
       { label: 'Total Amount (Pre Tax)', value: subTotal, subtotal: true },
       freight, installation,
-      { label: 'Non Equipment Discount %', pct: printPercentLabel(quotePricing.nonEquipmentDiscountPct), value: nonEquipmentDiscount },
-      { label: 'Equipment Discount %', pct: printPercentLabel(quotePricing.equipmentDiscountPct), value: equipmentDiscount },
-      { label: 'GST (Non Equipment) @', pct: printPercentLabel(quotePricing.nonEquipmentGstPct), value: nonEquipmentGst },
-      { label: 'GST (Equipment) @', pct: printPercentLabel(quotePricing.equipmentGstPct), value: equipmentGst },
-      { label: 'GST (Freight)', pct: printPercentLabel(quotePricing.freightInstallGstPct), value: freightGst },
+      { label: 'Non Equipment Discount %', pct: printPercentLabel(quotePricing.nonEquipmentDiscountPct, quotePricing.percentUnit), value: nonEquipmentDiscount },
+      { label: 'Equipment Discount %', pct: printPercentLabel(quotePricing.equipmentDiscountPct, quotePricing.percentUnit), value: equipmentDiscount },
+      { label: 'GST (Non Equipment) @', pct: printPercentLabel(quotePricing.nonEquipmentGstPct, quotePricing.percentUnit), value: nonEquipmentGst },
+      { label: 'GST (Equipment) @', pct: printPercentLabel(quotePricing.equipmentGstPct, quotePricing.percentUnit), value: equipmentGst },
+      { label: 'GST (Freight)', pct: printPercentLabel(quotePricing.freightInstallGstPct, quotePricing.percentUnit), value: freightGst },
       { label: 'Grand Total (Round off)', value: grand, grand: true },
     ],
   };

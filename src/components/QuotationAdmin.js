@@ -151,7 +151,7 @@ function QuotationAdminContent({ user, onClose }) {
       const result = await jsonRequest(API, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'setRateDefault', user: user?.username || '',
-          selection: { rowNumber: row.__rowNumber, catalogKey: footballCatalogueKey(row),
+          selection: { rowNumber: row.__rowNumber, catalogKey: row.__catalogMissing ? '' : footballCatalogueKey(row),
             item: row.Item, scope: row.Scope, system: row.System, checked } }),
       });
       // Keep the current search, page and scope after a tick.
@@ -184,7 +184,6 @@ function QuotationAdminContent({ user, onClose }) {
     if (header === 'Include Default') return ['Yes', 'No'];
     if (header === 'Scope') return ['Civil', 'Drainage', 'Surface', 'Equipment', 'Installation', 'Field Events', 'Football Field'];
     if (header === 'System') return editing?.Scope === 'Football Field' ? ['ALL'] : ['ALL', ...(rateCatalog?.lists?.['Track Systems'] || [])];
-    if (header === 'Qty Driver' && footballCatalogueKey(editing)) return ['MANUAL'];
     if (header === 'Qty Driver') return ['AREA', 'AREA_X_FACTOR', 'PERIMETER', 'PERIMETER_X_FACTOR', 'MANUAL'];
     if (header === 'Category') return rateCatalog?.categories || [];
     if (header === 'Sub Category') return rateCatalog?.subcategories?.[text(editing?.Category)] || [];
@@ -216,7 +215,7 @@ function QuotationAdminContent({ user, onClose }) {
         {image && <Button size="small" color="error" disabled={saving || imageUploading} onClick={() => setEditing(current => ({ ...current, [header]: '', __imagePreviewUrl: '' }))}>Remove image</Button>}
       </Box>;
     }
-    const linked = Boolean(footballCatalogueKey(editing));
+    const linked = Boolean(footballCatalogueKey(editing)) && !editing?.__catalogMissing;
     if (linked && ['Category', 'Sub Category', 'Item Code', 'Scope', 'System', 'Rate', 'Description', 'Source/Comment'].includes(header)) return <TextField
       key={header} disabled label={header} value={text(editing?.[header])} helperText={header === 'Rate' ? 'Maintained in Equipment BD' : undefined} fullWidth />;
     const options = editorOptions(header);
@@ -284,6 +283,7 @@ function QuotationAdminContent({ user, onClose }) {
               disabled={togglingDefault || saving || needsRefresh || (Boolean(row.__catalogMissing) && !defaultChecked(row))}
               inputProps={{ 'aria-label': `Include ${row.Item} by default` }}
               onChange={event => toggleDefault(row, event.target.checked)} />
+              : header === 'Item' && row.__catalogMissing ? <Box>{text(row.Item)}<Typography color="error" variant="caption" display="block">Resolve Equipment BD mapping</Typography></Box>
               : header === 'Rate' && row.__catalogKey && text(row.Rate) === '' ? 'Price not set'
               : header === 'Unit' && row.__catalogKey && !text(row.Unit) ? 'Set unit'
               : table === 'equipment' && /^image(s|url| url)?$/i.test(header)
@@ -291,7 +291,7 @@ function QuotationAdminContent({ user, onClose }) {
               : table === 'equipment' && wideHeader(header)
                 ? <Box title={text(row[header])} sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{text(row[header])}</Box>
               : text(row[header])}</TableCell>)}
-            {table !== 'equipment' && <TableCell sx={{ minWidth: 100 }}><Button size="small" disabled={togglingDefault || saving} startIcon={<EditOutlined />} onClick={() => { setError(''); setEditing({ ...row }); }}>Edit</Button></TableCell>}
+            {table !== 'equipment' && <TableCell sx={{ minWidth: 100 }}><Button size="small" disabled={togglingDefault || saving} startIcon={<EditOutlined />} onClick={() => { setError(''); setEditing({ ...row, ...(row.__catalogMissing ? { Rate: row.__savedRate ?? row.Rate } : {}) }); }}>Edit</Button></TableCell>}
           </TableRow>)}</TableBody>
         </Table></TableContainer>
         <TablePagination component="div" count={visibleRows.length} page={currentPage} onPageChange={(_, value) => setPage(value)} rowsPerPage={rowsPerPage} onRowsPerPageChange={e => { setRowsPerPage(Number(e.target.value)); setPage(0); }} rowsPerPageOptions={[10, 20, 50]} />

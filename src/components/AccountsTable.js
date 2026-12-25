@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom';
 // src/components/AccountsTable.js
 import { HandheldRecordClose, useHandheldRecordModal, recordMenuProps } from "./HandheldRecordModal";
 import { ownershipColumns, useOwnershipHistory } from "./OwnershipActions";
@@ -327,6 +328,8 @@ function AccountsTable() {
   const [loading, setLoading] = useState(true);
 
   const [searchTerm, setSearchTerm] = useState("");
+  const assistantLocation = useLocation();
+  useEffect(() => { if (assistantLocation.state?.assistantRecordQuery) setSearchTerm(String(assistantLocation.state.assistantRecordQuery)); }, [assistantLocation.key, assistantLocation.state]);
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const [filterSource, setFilterSource] = useState("");
   const [filterOwner, setFilterOwner] = useState("");

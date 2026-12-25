@@ -65,6 +65,7 @@ export async function downloadQuotationImage(value, { download = driveDownloadFi
 
 export function resolveQuotationImages(payload, catalog) {
   const resolveItem = (item, isSet = false) => {
+    if (item.imageRemoved === true) return { ...item, imageUrl: "" };
     const category = isSet ? item.imageCategory : item.category;
     const subCategory = isSet ? item.imageSubCategory : item.subCategory;
     const code = isSet ? item.imageItemCode : item.itemCode;

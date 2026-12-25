@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import LoadingOverlay from './LoadingOverlay'; // Adjust path if needed
 import { useAuth } from './AuthContext';
+import { useLocation } from 'react-router-dom';
 import { getLeadSaveMessage } from '../utils/leadTransferStatus';
 import { inspectLeadMobile, isLeadMobileField as isMobileField, isQualifiedLead, validateLeadMobile, leadMobileDuplicate, leadRecordKey } from '../utils/leadMobile';
 import { latestCrmRows } from '../utils/crmTableUtils';
@@ -19,6 +20,8 @@ const theme = createTheme({
 
 function LeadForm() {
   const { user } = useAuth();
+  const location = useLocation();
+  const assistantLead = location.state?.assistantLeadDraft;
   const [fields, setFields] = useState([]);
   const [dropdownOptions, setDropdownOptions] = useState({});
   const [formValues, setFormValues] = useState({});
@@ -72,13 +75,18 @@ function LeadForm() {
       fieldNames.forEach(field => {
         initialForm[field] = '';
       });
+      if (assistantLead) {
+        const allowed = ['Company','First Name','Last Name','Mobile Number','Email ID','City','Requirement','Description','Lead Status'];
+        allowed.forEach(key => { if (fieldNames.includes(key) && typeof assistantLead[key] === 'string') initialForm[key] = assistantLead[key]; });
+        if (fieldNames.includes('Lead Owner')) initialForm['Lead Owner'] = user?.username || '';
+      }
       setFormValues(initialForm);
       setLoading(false);
     };
 
     fetchFields();
     fetchDropdowns();
-  }, []);
+  }, [location.key, assistantLead, user?.username]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -208,6 +216,7 @@ function LeadForm() {
           Add New Lead
         </Typography>
 
+        {assistantLead && <Alert severity="info" sx={{ mb: 2 }}>Rido Assistant draft. Check the details and submit when ready. It has not been saved.</Alert>}
         {loadError && (
           <Alert severity="error" sx={{ mb: 2 }}>
             {loadError}

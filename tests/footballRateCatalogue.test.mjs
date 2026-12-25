@@ -136,3 +136,22 @@ test('placeholder football layer thickness remains unpriced until explicitly ent
   assert.equal(reconcileAthleticRows([filled],buildAthleticDefaultRows(library,cfg,larger),[],larger)[0].qty,1200);
   assert.equal(updateFootballLayerDepth(filled,'',context).qty,0);
 });
+
+test('saved football geometry updates only linked quantities and never applies live catalogue data', async () => {
+  const {recalculateSavedFootballGeometry, reconcileFootballRows, buildAthleticDefaultRows} = await import('../src/components/athleticRateLibrary.js');
+  const original={source:'rate-library',libraryKey:'pcc',scope:'Football Field',libraryItem:'PCC',unit:'CUM',desc:'Saved description',qtyDriver:'AREA_X_FACTOR',factor:.15,qty:975,rate:8300,calculationEdited:true};
+  const track={source:'rate-library',scope:'Surface',libraryKey:'track',rate:500,qty:42,qtyDriver:'AREA'};
+  const manual={...original,libraryKey:'manual',qty:123,qtyEdited:true,rateOverride:8000};
+  const optional={...original,libraryKey:'optional',qty:330,qtyDriver:'PERIMETER',rate:400};
+  const context={footballArea:8000,footballPerimeter:360,area:9999};
+  const refreshed=recalculateSavedFootballGeometry([original,track,manual,optional],context);
+  assert.deepEqual(refreshed[0],{...original,qty:1200,suggestedQty:1200});
+  assert.equal(refreshed[0].qty*refreshed[0].rate,9960000);
+  assert.equal(refreshed[1],track);
+  assert.equal(refreshed[2],manual);
+  assert.equal(refreshed[3].qty,360);
+  assert.equal(refreshed[3].rate,400);
+  const explicit=reconcileFootballRows(refreshed,[{...original,qty:1200,rate:9000,desc:'New description'}],[],context);
+  assert.equal(explicit[0].rate,9000);
+  assert.equal(explicit[0].qty,1200);
+});

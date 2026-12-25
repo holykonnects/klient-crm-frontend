@@ -286,3 +286,42 @@ test('saved athletic quote can apply football defaults independently and calcula
     expect(host.querySelectorAll('section[aria-label^="Quotation line "]')).toHaveLength(1);
   }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
 });
+
+test('resizing a saved football quote preserves its rate, rows and manual quantities until explicitly applying defaults', async () => {
+  global.IS_REACT_ACT_ENVIRONMENT=true;
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  const oldFetch=global.fetch,requests=[];
+  const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+  const saved={source:'rate-library',libraryKey:'rate-library:2:pcc',libraryItem:'PCC',scope:'Football Field',qty:975,rate:8300,unit:'CUM',qtyDriver:'AREA_X_FACTOR',factor:.15,calculationEdited:true,desc:'Saved PCC'};
+  const historic={source:'rate-library',libraryKey:'historic-key',libraryItem:'Historic track',scope:'Surface',qty:42,rate:321,unit:'SQM',desc:'Historic track',itemType:'Non Equipment'};
+  const manual={...saved,libraryKey:'rate-library:3:manual',libraryItem:'Measured quantity',qty:15,rate:111,qtyEdited:true,rateOverride:100};
+  const library=[{__rowNumber:2,'Include Default':'Yes',Scope:'Football Field',System:'ALL',Item:'PCC',Unit:'CUM','Qty Driver':'AREA_X_FACTOR','Thickness/Factor':1,Rate:9000},{__rowNumber:4,'Include Default':'Yes',Scope:'Football Field',System:'ALL',Item:'New default',Unit:'SQM','Qty Driver':'AREA',Rate:200}];
+  global.fetch=jest.fn(async(url,opts)=>{
+    if(opts?.method==='POST'){const body=JSON.parse(opts.body);requests.push(body);return response({ok:true,quote:{quoteId:'Q-3'}});}
+    if(url.includes('getCatalog'))return response({ok:true,data:{...catalogue,rateLibrary:library}});
+    if(url.includes('getLeadsForUser'))return response({ok:true,leads:[]});
+    if(url.includes('listQuotes'))return response({ok:true,quotes:[{quoteId:'Q-3',revision:1,quoteType:'athletic',title:'Saved football quote'}]});
+    if(url.includes('getQuote'))return response({ok:true,quote:{payload:{quoteType:'athletic',meta:{clientName:'Historic client'},athletic:{footballField:'Yes',footballLength:'100',footballBreadth:'65'},items:[historic,saved,manual],builderState:{rows:[historic,saved,manual]}}}});
+    return response({ok:true});
+  });
+  const btn=label=>[...host.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+  const input=label=>document.getElementById([...host.querySelectorAll('label')].find(l=>l.textContent.trim()===label)?.htmlFor);
+  const change=(input,val)=>{Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(input,val);input.dispatchEvent(new Event('input',{bubbles:true}));};
+  const save=async()=>{await act(async()=>{btn('Save Draft').click();await tick();});return requests.filter(body=>body.action==='saveQuote').at(-1).quote.payload.items;};
+  try{
+    await act(async()=>{root.render(<MemoryRouter><QuotationBuilder/></MemoryRouter>);await tick();});
+    await act(async()=>{btn('Saved Quotes').click();await tick();});
+    await act(async()=>{document.querySelector('button[aria-label="Open for editing"]').click();await tick();await tick();});
+    let items=await save();expect(items.map(r=>[r.displayItem,r.qty,r.rate])).toEqual([['Historic track',42,321],['PCC',975,8300],['Measured quantity',15,111]]);
+    await act(async()=>{change(input('Football breadth (m)'),'80');await tick();});
+    items=await save();expect(items.map(r=>[r.displayItem,r.qty,r.rate])).toEqual([['Historic track',42,321],['PCC',1200,8300],['Measured quantity',15,111]]);expect(items[2].rateOverride).toBe(100);
+    expect(items[1].qty*items[1].rate).toBe(9960000);
+    await act(async()=>{btn('Apply football defaults').click();await tick();});
+    items=await save();expect(items.map(r=>[r.displayItem,r.qty,r.rate])).toEqual([['Historic track',42,321],['PCC',1200,9000],['New default',8000,200]]);
+    // Subsequent catalogue refresh alone does not reset the explicit snapshot.
+    library[0].Rate=9100;
+    await act(async()=>{host.querySelector('button[aria-label="Refresh quotation catalogue"]').click();await tick();await tick();});
+    await act(async()=>{change(input('Football breadth (m)'),'85');await tick();});
+    items=await save();expect(items[1].qty).toBe(1275);expect(items[1].rate).toBe(9000);
+  }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
+});

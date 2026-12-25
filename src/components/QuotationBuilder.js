@@ -51,7 +51,7 @@ import { mergeFootballCatalogueRates, footballRateIssues } from '../utils/footba
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { athleticSpecificationDetails } from './athleticSpecificationReference';
 import { itemQuantity, normalizeSets, setQuoteTotals } from './quotationSets';
-import { athleticDrainPerimeter, athleticOptionalRates, athleticRateKey, athleticRowContext, footballGeometry, reconcileFootballRows, isFootballLayerRow, footballLayerDepthInput, updateFootballLayerDepth, isFootballFieldScope, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
+import { athleticDrainPerimeter, athleticOptionalRates, athleticRateKey, athleticRowContext, footballGeometry, recalculateSavedFootballGeometry, reconcileFootballRows, isFootballLayerRow, footballLayerDepthInput, updateFootballLayerDepth, isFootballFieldScope, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
 import { filterQuotationLeads, normalizeQuotationLead, quotationMetaForLead, quotationLeadKey, findQuotationLead } from '../utils/quotationLeadOptions';
 import { moveQuotationRowTo } from '../utils/quotationRowOrder';
 import QuotationChargeField from './QuotationChargeField';
@@ -261,7 +261,7 @@ function QuotationBuilderContent() {
   const [specificationReferenceOpen, setSpecificationReferenceOpen] = useState(false);
   const [excludedAthleticLibraryKeys, setExcludedAthleticLibraryKeys] = useState([]);
   const [manageAthleticDefaults, setManageAthleticDefaults] = useState(true);
-  const [manageFootballDefaults, setManageFootballDefaults] = useState(false);
+  const savedFootballGeometryRef = useRef(null);
   const [meta, setMeta] = useState({ ...INITIAL_QUOTE_META });
   const [pricing, setPricing] = useState({ ...INITIAL_QUOTE_PRICING });
   const [exporting, setExporting] = useState(false);
@@ -556,14 +556,36 @@ function QuotationBuilderContent() {
   const footballIssues = quoteType === 'athletic' ? footballRateIssues(athleticRows) : [];
 
   useEffect(() => {
-    if (quoteType !== 'athletic' || (!manageAthleticDefaults && !manageFootballDefaults) || !catalog?.rateLibrary || catalogLoading || catalogError) return;
-    setAthleticRows(current => (manageAthleticDefaults ? reconcileAthleticRows : reconcileFootballRows)(current, generatedAthleticDefaults, excludedAthleticLibraryKeys, athleticContext));
-  }, [catalog?.rateLibrary, excludedAthleticLibraryKeys, generatedAthleticDefaults, manageAthleticDefaults, manageFootballDefaults, quoteType, athleticContext, catalogLoading, catalogError]);
+    if (quoteType !== 'athletic' || !manageAthleticDefaults || !catalog?.rateLibrary || catalogLoading || catalogError) return;
+    setAthleticRows(current => reconcileAthleticRows(current, generatedAthleticDefaults, excludedAthleticLibraryKeys, athleticContext));
+  }, [catalog?.rateLibrary, excludedAthleticLibraryKeys, generatedAthleticDefaults, manageAthleticDefaults, quoteType, athleticContext, catalogLoading, catalogError]);
+
+  // A saved quotation is a price snapshot. A geometry edit is not a request
+  // to apply today's catalogue. Skip the initial load of a saved revision.
+  useEffect(() => {
+    const next = { area: football.area, perimeter: football.perimeter };
+    const previous = savedFootballGeometryRef.current;
+    savedFootballGeometryRef.current = next;
+    if (quoteType !== 'athletic' || manageAthleticDefaults || athletic.footballField !== 'Yes' || !previous ||
+      (previous.area === next.area && previous.perimeter === next.perimeter)) return;
+    setAthleticRows(current => recalculateSavedFootballGeometry(current, { footballArea: next.area, footballPerimeter: next.perimeter }));
+  }, [quoteType, manageAthleticDefaults, athletic.footballField, football.area, football.perimeter]);
 
   const applyFootballDefaults = () => {
-    setManageFootballDefaults(true);
-    setExcludedAthleticLibraryKeys(current => current.filter(key => !baseRateLibrary.some((row, index) => isFootballFieldScope(row.Scope) && athleticRateKey(row, index) === key)));
-    setAthletic(current => ({ ...current, footballField: 'Yes' }));
+    if (catalogLoading || catalogError || !catalog?.rateLibrary) return;
+    const nextConfig = { ...athletic, footballField: 'Yes' };
+    const nextExcluded = excludedAthleticLibraryKeys.filter(key => !baseRateLibrary.some((row, index) => isFootballFieldScope(row.Scope) && athleticRateKey(row, index) === key));
+    setExcludedAthleticLibraryKeys(nextExcluded);
+    setAthletic(nextConfig);
+    if (!manageAthleticDefaults) {
+      const generated = buildAthleticDefaultRows(baseRateLibrary, nextConfig, athleticContext, catalog);
+      setAthleticRows(current => reconcileFootballRows(current, generated, nextExcluded, athleticContext));
+    }
+  };
+
+  const removeFootballDefaults = () => {
+    setAthletic(current => ({ ...current, footballField: 'No' }));
+    if (!manageAthleticDefaults) setAthleticRows(current => reconcileFootballRows(current, [], [], athleticContext));
   };
 
   const handleRowChange = (i, field, value) => {
@@ -838,7 +860,7 @@ function QuotationBuilderContent() {
       // Opening a saved revision must retain its actual rows, quantities and rates.
       // The existing Reload defaults button remains available when the user wants current library data.
       setManageAthleticDefaults(draftQuoteType !== 'athletic');
-      setManageFootballDefaults(false);
+      savedFootballGeometryRef.current = footballGeometry({ ...INITIAL_ATHLETIC, ...(payload.athletic || {}) });
       setAttachLead(draftAttach);
       if (payload.builderState?.termsByType) {
         setTermsByType(payload.builderState.termsByType);
@@ -1300,9 +1322,9 @@ function QuotationBuilderContent() {
                 <Grid item xs={12}>
                   <Box sx={{ border: '1px solid #dbe3ef', borderRadius: 2, p: 1.5 }}>
                     <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
-                      <FormControlLabel control={<Switch checked={athletic.footballField === 'Yes'} onChange={(_, checked) => {
+                      <FormControlLabel control={<Switch checked={athletic.footballField === 'Yes'} disabled={athletic.footballField !== 'Yes' && (catalogLoading || Boolean(catalogError))} onChange={(_, checked) => {
                         if (checked) applyFootballDefaults();
-                        else { setManageFootballDefaults(true); setAthletic(a => ({ ...a, footballField: 'No' })); }
+                        else removeFootballDefaults();
                       }} />} label="Include Football Field Items" />
                       <Typography variant="body2" color="text.secondary">{footballDefaultCount} defaults in Athletic Rate Library</Typography>
                       {athletic.footballField === 'Yes' && <Button size="small" disabled={catalogLoading || Boolean(catalogError)} onClick={applyFootballDefaults}>Apply football defaults</Button>}
@@ -1313,7 +1335,7 @@ function QuotationBuilderContent() {
                         return <Grid item xs={12} sm={6} key={key}><TextField fullWidth size="medium" type="number" label={label} value={athletic[key] ?? ''}
                           placeholder={automatic > 0 ? String(automatic) : undefined} inputProps={{ min: 0, step: 'any' }}
                           helperText={key === 'footballArea' || key === 'footballPerimeter' ? (automatic > 0 ? `Effective: ${quotationQuantityInput(automatic)}. Leave blank to calculate from length and breadth.` : 'Enter surveyed value or fill length and breadth.') : undefined}
-                          onChange={event => { setManageFootballDefaults(true); setAthletic(current => ({ ...current, [key]: event.target.value })); }} sx={fieldSx}/></Grid>;
+                          onChange={event => setAthletic(current => ({ ...current, [key]: event.target.value }))} sx={fieldSx}/></Grid>;
                       })}
                     </Grid>}
                   </Box>
@@ -1372,9 +1394,23 @@ function QuotationBuilderContent() {
                 getOptionLabel={option => `${option.scope} — ${option.label}`}
                 onChange={(_, selected) => {
                   const keys = selected.map(option => option.key);
+                  const nextKeys = [...new Set([...(athletic.optionalRateKeys || []).filter(key => !optionalRates.some(option => option.key === key)), ...keys])];
+                  const nextConfig = { ...athletic, optionalRateKeys: nextKeys };
                   setExcludedAthleticLibraryKeys(current => current.filter(key => !keys.includes(key)));
-                  if (optionalRates.some(option => isFootballFieldScope(option.scope) && (keys.includes(option.key) || (athletic.optionalRateKeys || []).includes(option.key)))) setManageFootballDefaults(true);
-                  setAthletic(current => ({ ...current, optionalRateKeys: [...new Set([...(current.optionalRateKeys || []).filter(key => !optionalRates.some(option => option.key === key)), ...keys])] }));
+                  setAthletic(nextConfig);
+                  if (!manageAthleticDefaults && catalog?.rateLibrary) {
+                    // Add/remove only the explicitly selected football optional
+                    // lines. Never reprice other existing rows.
+                    const footballOptional = new Set(optionalRates.filter(option => isFootballFieldScope(option.scope)).map(option => option.key));
+                    const selectedKeys = new Set(keys.filter(key => footballOptional.has(key)));
+                    const removed = new Set((athletic.optionalRateKeys || []).filter(key => footballOptional.has(key) && !selectedKeys.has(key)));
+                    const additions = buildAthleticDefaultRows(baseRateLibrary, nextConfig, athleticContext, catalog).filter(row => selectedKeys.has(row.libraryKey));
+                    setAthleticRows(current => {
+                      const kept = current.filter(row => !removed.has(row.libraryKey));
+                      const present = new Set(kept.map(row => row.libraryKey));
+                      return [...kept, ...additions.filter(row => !present.has(row.libraryKey))];
+                    });
+                  }
                 }}
                 renderInput={params => <TextField {...params} label="Add non-standard rate library items" placeholder="Search optional items" />} />
             </Box>}

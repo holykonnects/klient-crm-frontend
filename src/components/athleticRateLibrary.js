@@ -137,6 +137,17 @@ export function footballGeometry(config = {}) {
   };
 }
 
+// Editing field dimensions recalculates only geometry-linked saved football
+// quantities. Do not consult the catalogue or refresh rates, drivers, descriptions,
+// units, images, or default membership. Manual quantities remain fixed.
+export function recalculateSavedFootballGeometry(rows = [], context = {}) {
+  return rows.map(row => {
+    if (!isFootballFieldScope(row.scope) || row.qtyEdited || !['AREA', 'AREA_X_FACTOR', 'PERIMETER', 'PERIMETER_X_FACTOR'].includes(clean(row.qtyDriver).toUpperCase())) return row;
+    const qty = athleticQuantity(row.qtyDriver, row.factor, athleticRowContext(row, context));
+    return { ...row, qty, suggestedQty: qty };
+  });
+}
+
 // A saved quote is frozen until the user explicitly requests a scope refresh.
 // Reconcile only football rows, never silently reprice its track or manual lines.
 export function reconcileFootballRows(existingRows, generatedRows, excludedKeys, context) {

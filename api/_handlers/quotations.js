@@ -3,7 +3,7 @@ import { appendValues, appendedRowNumber, buildRow, getSheetsAuthSubjects, getVa
 import { buildQuotationSetWorkbook } from "../_lib/quotationSetExport.js";
 import { exportQuotationToDrive, startQuotationPdfExport, prepareQuotationPdfExport, finishQuotationPdfExport } from "../_lib/quotationPdfExport.js";
 import { readQuotationExportReceipt } from "../_lib/quotationExportReceipt.js";
-import { refreshQuotationAuthor } from "../../src/utils/quotationAuthor.js";
+import { resolveQuotationContactPayload } from "../../src/utils/quotationLeadOptions.js";
 import { getSavedQuote, listSavedQuotes, saveQuoteRevision } from "../_lib/quotationRegister.js";
 import { parseQuotationAdminTable } from "../_lib/quotationAdmin.js";
 import { buildTermsCatalog } from "../_lib/quotationTerms.js";
@@ -362,27 +362,30 @@ async function getLeadsForUser(user, suppliedLoginRows) {
     })
     .filter((lead) => lead.value);
 
-  const unique = new Map();
-  leadOptions.forEach((lead) => unique.set(lead.value.toLowerCase(), lead));
-  const availableLeads = [...unique.values()].sort((a, b) => a.display.localeCompare(b.display));
+  // Distinct lead IDs can have identical company/contact/mobile details. Do not collapse them.
+  const availableLeads = leadOptions.sort((a, b) => a.display.localeCompare(b.display));
 
   return { ok: true, entries: availableLeads.map((lead) => lead.value), leads: availableLeads };
 }
 
 async function attachQuotationToLead(payload, pdfUrl) {
+  const leadId = clean(payload?.attach?.leadId || payload?.meta?.leadId);
   const leadDisplay = clean(payload?.attach?.leadDisplay);
-  if (!leadDisplay || !pdfUrl) return;
-  const [company = "", , mobile = ""] = leadDisplay.split("|").map(clean);
-  if (!company || !mobile) return;
+  if ((!leadDisplay && !leadId) || !pdfUrl) return;
   const sheetName = await resolveSheetTitle(SHEETS.leads.spreadsheetId, SHEETS.leads.sheetNames);
   const values = await getValues(SHEETS.leads.spreadsheetId, sheetName);
   const headers = values[0] || [];
-  const companyColumn = headers.findIndex((header) => normalizeHeader(header) === "company");
-  const mobileColumn = headers.findIndex((header) => normalizeHeader(header) === "mobilenumber");
-  const linkColumn = headers.findIndex((header) => normalizeHeader(header) === "quotationlink");
-  if (companyColumn < 0 || mobileColumn < 0 || linkColumn < 0) return;
-  const rowIndex = values.slice(1).findIndex((row) => clean(row[companyColumn]).toLowerCase() === company.toLowerCase() && clean(row[mobileColumn]) === mobile);
-  if (rowIndex >= 0) await updateCell(SHEETS.leads.spreadsheetId, sheetName, rowIndex + 2, linkColumn + 1, pdfUrl);
+  const column = name => headers.findIndex(header => normalizeHeader(header) === name);
+  const idColumn = column("leadid"), companyColumn = column("company"), mobileColumn = column("mobilenumber");
+  const firstColumn = column("firstname"), lastColumn = column("lastname"), linkColumn = column("quotationlink");
+  if (linkColumn < 0) throw new Error("Quotation Link column is missing.");
+  const matches = values.slice(1).map((row, index) => ({ row, index })).filter(({ row }) => {
+    if (leadId) return idColumn >= 0 && clean(row[idColumn]) === leadId;
+    const contact = [row[firstColumn], row[lastColumn]].map(clean).filter(Boolean).join(" ");
+    return [row[companyColumn], contact, row[mobileColumn]].map(clean).filter(Boolean).join(" | ") === leadDisplay;
+  });
+  if (matches.length !== 1) throw new Error("The attached lead could not be identified uniquely. The quotation link has not been updated.");
+  await updateCell(SHEETS.leads.spreadsheetId, sheetName, matches[0].index + 2, linkColumn + 1, pdfUrl);
 }
 
 async function prepareQuotationExport(payload = {}, user, loginRows) {
@@ -394,13 +397,8 @@ async function prepareQuotationExport(payload = {}, user, loginRows) {
     const issues = fieldEventIssues(payload.athletic.fieldEvents, payload.items || []);
     if (issues.length) throw new Error(`Field-event export needs review: ${issues.join(' ')}`);
   }
-  if (payload.attach?.leadDisplay) {
-    const leads = (await getLeadsForUser(user, loginRows)).leads || [];
-    const selected = payload.meta?.leadId
-      ? leads.find(lead => lead.leadId === payload.meta.leadId)
-      : leads.find(lead => lead.value === payload.attach.leadDisplay);
-    payload = { ...payload, meta: refreshQuotationAuthor(payload.meta, { name: selected?.leadSourceName || 'Team Rido', email: selected?.leadSourceEmail || '' }) };
-  }
+  const attached = Boolean(payload.attach?.leadDisplay || payload.attach?.leadId);
+  payload = resolveQuotationContactPayload(payload, attached ? (await getLeadsForUser(user, loginRows)).leads || [] : []);
   const items = payload.quoteType === "project-set"
     ? (payload.setQuotation?.sets || []).flatMap((set) => set.items || []) : payload.items || [];
   const needsCatalog = items.some((item) => item.imageRemoved !== true && !quotationImageReference(item.imageUrl) && (
@@ -506,7 +504,7 @@ export default async function handler(req, res) {
         if (!canUseQuotation(body.user, loginRows)) { const error = new Error("Unauthorized: no access to Quotation"); error.status = 403; throw error; }
         const payload = await prepareQuotationExport(body.payload || {}, body.user);
         const output = await exportQuotationToDrive(payload);
-        await attachQuotationToLead(body.payload || {}, output.pdfUrl).catch((error) => console.warn("Quotation lead link update failed", error));
+        await attachQuotationToLead(payload, output.pdfUrl).catch((error) => console.warn("Quotation lead link update failed", error));
         return res.status(200).json(output);
       }
       if (body.action === "exportSetWorkbook") {

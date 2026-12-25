@@ -10,7 +10,7 @@ import { downloadQuotationImage, quotationImageReference } from "./quotationImag
 import { quotationChargeAmount, quotationCommercialLabel, quotationCommercialSummary, quotationPrintableCommercial } from "../../src/utils/quotationCommercials.js";
 import { quotationOutputRows } from "../../src/utils/quotationOutput.js";
 import { QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COLUMNS, printPreviewModel, printMoney, printTextWidth, printFitFontSize } from "../../src/utils/quotationPrintPreviewModel.js";
-import { quotationGeneratedByEmail } from "../../src/utils/quotationAuthor.js";
+import { quotationGeneratedByEmail, quotationContactLine } from "../../src/utils/quotationAuthor.js";
 import { quotationSignoffText } from "./quotationSignoff.js";
 import { createQuotationExportReceipt, readQuotationExportReceipt } from "./quotationExportReceipt.js";
 
@@ -529,9 +529,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     const updated = quotationSignoffText(value, meta);
     if (updated !== String(value ?? "")) data.push({ range: templateRange(`${String.fromCharCode(69 + columnIndex)}${shifted(100) + rowIndex}`), values: [[updated]] });
   }));
-  if (clean(meta.clientEmail)) data.push({
-    range: templateRange("E8"), values: [[`Email ID: ${clean(meta.clientEmail)}`]],
-  });
+  data.push({ range: templateRange("E8"), values: [[quotationContactLine(meta)]] });
   printRows.forEach(({ item, serial, continuation, primary, kind, photoFit }, index) => {
     const row = ITEMS_START_ROW + index;
     if (!primary) {
@@ -581,7 +579,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
       properties: { pixelSize }, fields: "pixelSize",
     } });
   };
-  for (let row = 3; row <= 10; row++) resizeTextRow(row, [{ value: row === 8 ? meta.clientEmail : row === 10 ? meta.quotationNo : "", width: width(0,8) }]);
+  for (let row = 3; row <= 10; row++) resizeTextRow(row, [{ value: row === 8 ? quotationContactLine(meta) : row === 10 ? meta.quotationNo : "", width: width(0,8) }]);
   [
     ["To", meta.clientName], ["Company Name", meta.projectName || meta.clientName],
     ["Client Billing Address", meta.clientBillingAddress], ["Client GST Number", meta.clientGstNumber],

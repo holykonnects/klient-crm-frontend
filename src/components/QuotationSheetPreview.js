@@ -9,7 +9,7 @@ import '@fontsource/montserrat/700.css';
 import QuotationRichTextEditor from './QuotationRichTextEditor';
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { isExportableQuotationRow } from './athleticRateLibrary';
-import { quotationGeneratedByEmail } from '../utils/quotationAuthor';
+import { quotationGeneratedByEmail, quotationContactLine } from '../utils/quotationAuthor';
 import { printColumnPercentages, printPreviewModel, printMoney, printTitle, printFitFontSize, quotePaperWidth, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT } from '../utils/quotationPrintPreviewModel';
 import './quotation-print-preview.css';
 
@@ -136,7 +136,7 @@ export const QuotationTermsPreview = TermsPreview;
 function PreviewHeader({ meta, template }) {
   const company = template?.companyLines?.length === 6 ? template.companyLines : DEFAULT_PRINT_COMPANY_LINES;
   const lines = [...company];
-  if (String(meta.clientEmail || '').trim()) lines[5] = `Email ID: ${String(meta.clientEmail).trim()}`;
+  lines[5] = quotationContactLine(meta);
   return <>
     <tr><td colSpan={7} className="quote-print-brand"><img src="/assets/quotation-letterhead.webp" alt="Desan International — Indo-Dutch Collaboration" /></td></tr>
     {lines.map((line, i) => <tr key={i} className="quote-print-header-line"><td colSpan={7}>{line}</td></tr>)}

@@ -71,6 +71,7 @@ test('athletic top-level commercial settings preserve images, scope and saved pe
 test('owner signoff resolves email and login IDs, never source channels, and preserves bank text', () => {
   const login = [{ 'Login Username': 'user123', Name: 'Asha Rao', Email: 'asha@example.com', 'User ID': '123' }];
   for (const owner of ['user123', '123', 'asha@example.com']) assert.deepEqual(resolveLeadOwnerIdentity(owner, login), { name: 'Asha Rao', email: 'asha@example.com' });
+  assert.deepEqual(resolveLeadOwnerIdentity('Actual Username', [{'Login Username':'Actual Username',Email:'owner@example.com'}]), {name:'Actual Username',email:'owner@example.com'});
   assert.deepEqual(resolveLeadOwnerIdentity('Website', login), { name: 'Team Rido', email: '' });
   const bank = 'BANK OF MAHARASTRA\nA/c No. 60432516878\nIFSC MAHB0001347\n\n';
   assert.equal(quotationSignoffText(`${bank}Best Regards,\nOld Owner\n12345`, { leadSourceName: 'Asha Rao', leadSourceEmail: 'asha@example.com' }), `${bank}Warm Regards,\nAsha Rao\nasha@example.com`);

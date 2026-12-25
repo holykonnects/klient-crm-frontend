@@ -52,14 +52,14 @@ import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDr
 import { athleticSpecificationDetails } from './athleticSpecificationReference';
 import { itemQuantity, normalizeSets, setQuoteTotals } from './quotationSets';
 import { athleticDrainPerimeter, athleticOptionalRates, athleticRowContext, isFootballFieldScope, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
-import { filterQuotationLeads, normalizeQuotationLead, quotationMetaForLead } from '../utils/quotationLeadOptions';
+import { filterQuotationLeads, normalizeQuotationLead, quotationMetaForLead, quotationLeadKey, findQuotationLead } from '../utils/quotationLeadOptions';
 import { moveQuotationRowTo } from '../utils/quotationRowOrder';
 import QuotationChargeField from './QuotationChargeField';
 import { quotationChargeAmount, quotationCommercialSummary } from '../utils/quotationCommercials';
 import { allItemsChargeValue, applyQuotationCommercialPricing, applyQuotationCommercialSettings, quotationOutputRows } from '../utils/quotationOutput';
 import { applyAthleticVolume, athleticCalculationLabel, updateAthleticCalculation } from './athleticRateLibrary';
 import { readQuotationResponse, runQuotationPdfExport, fetchQuotationCatalogue } from '../utils/quotationRequest';
-import { refreshQuotationAuthor } from '../utils/quotationAuthor';
+import { refreshQuotationAuthor, quotationContactEmail } from '../utils/quotationAuthor';
 import { quotePaperWidth } from '../utils/quotationPrintPreviewModel';
 
 const QUOTATION_API_URL = '/api/quotations';
@@ -105,7 +105,7 @@ const INITIAL_QUOTE_META = {
     clientName: '', clientEmail: '', projectName: '', quotationNo: '',
     dateISO: new Date().toISOString().slice(0, 10),
     preparedBy: '', notes: '', layout: 'portrait',
-    leadSourceName: '', leadSourceEmail: '',
+    leadSourceName: '', leadSourceEmail: '', leadAttached: false,
     quotationTitle: '', clientBillingAddress: '', clientGstNumber: '',
     tcType: 'Equipment'
   };
@@ -320,7 +320,7 @@ function QuotationBuilderContent() {
       return [{ ...selected, qty, rate: option.item.rateMissing ? '' : selected.rate, descHtml: plainTextToHtml(selected.desc) }];
     });
     setStandardRows(prepared);
-    setMeta(current => ({ ...current, clientName: String(draft.clientName || '').slice(0, 200), projectName: '', quotationTitle: '', quotationNo: '', clientEmail: '', clientBillingAddress: '', clientGstNumber: '', leadId: '', leadSourceName: '', leadSourceEmail: '', preparedBy: '', preparedByEdited: false, notes: '', tcType: 'Equipment' }));
+    setMeta(current => ({ ...current, clientName: String(draft.clientName || '').slice(0, 200), projectName: '', quotationTitle: '', quotationNo: '', clientEmail: '', clientBillingAddress: '', clientGstNumber: '', leadId: '', leadSourceName: '', leadSourceEmail: '', leadAttached: false, preparedBy: '', preparedByEdited: false, notes: '', tcType: 'Equipment' }));
     setAttachLead('');setActiveQuoteId('');setLastExport(null);setTermsByType({});setCommercialSettings({});
     setPricing({freightAmount:'',installationAmount:'',nonEquipmentDiscountPct:0,equipmentDiscountPct:0,nonEquipmentGstPct:18,equipmentGstPct:18,freightInstallGstPct:18});
     setDraftFeedback({severity:prepared.length===requested.length&&prepared.every(r=>r.rate!==''&&r.unit)?'info':'warning',
@@ -398,20 +398,22 @@ function QuotationBuilderContent() {
 
   const selectedLead = useMemo(() => {
     if (!attachLead) return null;
-    return leadOptions.find(lead => lead.value === attachLead) || normalizeQuotationLead(attachLead);
-  }, [attachLead, leadOptions]);
+    return findQuotationLead(leadOptions, meta.leadId, attachLead) || normalizeQuotationLead({ value: attachLead, leadId: meta.leadId });
+  }, [attachLead, leadOptions, meta.leadId]);
 
   const handleLeadSelection = (lead) => {
     const selected = lead ? normalizeQuotationLead(lead) : null;
     setAttachLead(selected?.value || '');
     if (selected) setMeta(current => quotationMetaForLead(selected, current));
-    else setMeta(current => ({ ...refreshQuotationAuthor(current), leadId: '' }));
+    else setMeta(current => ({ ...refreshQuotationAuthor(current), leadId: '', leadAttached: false }));
   };
 
   useEffect(() => {
-    const lead = leadOptions.find(option => option.value === attachLead);
-    if (lead) setMeta(current => ({ ...refreshQuotationAuthor(current, { name: lead.leadSourceName, email: lead.leadSourceEmail }), leadId: lead.leadId }));
-  }, [attachLead, leadOptions]);
+    if (!attachLead || leadLookupLoading || leadLookupError) return;
+    const lead = findQuotationLead(leadOptions, meta.leadId, attachLead);
+    if (lead) setMeta(current => ({ ...refreshQuotationAuthor(current, { name: lead.leadSourceName, email: lead.leadSourceEmail }), leadId: lead.leadId, leadAttached: true }));
+    else setMeta(current => ({ ...refreshQuotationAuthor(current), leadAttached: true }));
+  }, [attachLead, meta.leadId, leadOptions, leadLookupLoading, leadLookupError]);
 
   useEffect(() => {
     if (!draftsOpen || !user?.username) return undefined;
@@ -652,7 +654,7 @@ function QuotationBuilderContent() {
     quoteType,
     quoteId: activeQuoteId || undefined,
     engineVersion: QUOTATION_ENGINE_VERSION,
-    meta: { ...meta, termsAndConditions: selectedTerms.filter(term => htmlToPlainText(term)) },
+    meta: { ...meta, leadAttached: Boolean(attachLead), termsAndConditions: selectedTerms.filter(term => htmlToPlainText(term)) },
     pricing: quoteType === 'athletic' ? athleticPricing : standardPricing,
     athletic: quoteType === 'athletic' ? athletic : undefined,
     setQuotation: quoteType === 'project-set' ? {
@@ -697,7 +699,7 @@ function QuotationBuilderContent() {
         freight: r.freight || '',
         installation: r.installation || ''
       })),
-    attach: attachLead ? { leadDisplay: attachLead } : null,
+    attach: attachLead ? { leadDisplay: attachLead, leadId: meta.leadId || '' } : null,
     builderState: { rawPricing: pricing, rows: quoteType === 'athletic' ? athleticRows : standardRows, commercialSettings, athleticCommercialSettings, attachLead, termsByType, excludedAthleticLibraryKeys },
   });
 
@@ -804,7 +806,8 @@ function QuotationBuilderContent() {
       setQuoteType(draftQuoteType);
       setExpandedLine(null);
       setQuoteOptionsOpen(false);
-      setMeta({ ...INITIAL_QUOTE_META, ...draftMeta });
+      const draftAttach = payload.builderState?.attachLead || payload.attach?.leadDisplay || '';
+      setMeta({ ...INITIAL_QUOTE_META, ...draftMeta, leadId: draftAttach ? (payload.attach?.leadId || draftMeta.leadId || '') : '', leadAttached: Boolean(draftAttach) });
       setPricing({ ...INITIAL_QUOTE_PRICING, ...(payload.builderState?.rawPricing || payload.pricing || {}) });
       setAthletic({ ...INITIAL_ATHLETIC, ...(payload.athletic || {}) });
       setCommercialSettings(payload.builderState?.commercialSettings || {});
@@ -817,7 +820,7 @@ function QuotationBuilderContent() {
       // Opening a saved revision must retain its actual rows, quantities and rates.
       // The existing Reload defaults button remains available when the user wants current library data.
       setManageAthleticDefaults(draftQuoteType !== 'athletic');
-      setAttachLead(payload.builderState?.attachLead || payload.attach?.leadDisplay || '');
+      setAttachLead(draftAttach);
       if (payload.builderState?.termsByType) {
         setTermsByType(payload.builderState.termsByType);
       } else if (Array.isArray(draftMeta.termsAndConditions)) {
@@ -1061,22 +1064,27 @@ function QuotationBuilderContent() {
                   loading={leadLookupLoading}
                   filterOptions={(options, state) => filterQuotationLeads(options, state.inputValue)}
                   getOptionLabel={option => normalizeQuotationLead(option).display}
-                  isOptionEqualToValue={(option, value) => normalizeQuotationLead(option).value === normalizeQuotationLead(value).value}
+                  isOptionEqualToValue={(option, value) => quotationLeadKey(option) === quotationLeadKey(value)}
                   onChange={(event, value) => handleLeadSelection(value)}
                   noOptionsText={leadLookupError || 'No matching leads'}
                   loadingText="Loading leads..."
                   renderOption={(props, option) => {
                     const lead = normalizeQuotationLead(option);
                     const { key, ...optionProps } = props;
-                    return <Box component="li" key={key || lead.value} {...optionProps} sx={{ display: 'block !important', py: 1 }}>
+                    return <Box component="li" key={quotationLeadKey(lead) + ':' + (leadOptions.indexOf(option) >= 0 ? leadOptions.indexOf(option) : key)} {...optionProps} sx={{ display: 'block !important', py: 1 }}>
                       <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b' }}>{lead.company || lead.contactName}</Typography>
                       <Typography sx={{ mt: 0.2, fontSize: '0.7rem', color: '#64748b' }}>
-                        {[lead.contactName !== lead.company ? lead.contactName : '', lead.mobile, lead.leadId].filter(Boolean).join(' | ')}
+                        {[lead.contactName !== lead.company ? lead.contactName : '', lead.mobile, lead.leadId, lead.leadSourceName].filter(Boolean).join(' | ')}
                       </Typography>
                     </Box>;
                   }}
                   renderInput={params => <TextField {...params} size="small" label="Attach to Lead" error={Boolean(leadLookupError)} helperText={leadLookupError || 'Search company, contact, mobile, email or Lead ID'} sx={fieldSx} />}
                 />
+              </Grid>
+              <Grid item xs={12}>
+                <Typography variant="caption" color={attachLead && !quotationContactEmail(meta) ? 'error' : 'text.secondary'}>
+                  Quotation email: {quotationContactEmail(meta) || 'Lead owner email unavailable. Verify the lead owner in CRM Login or select a different lead.'}
+                </Typography>
               </Grid>
               <Grid item xs={12} md={6}>
                 <TextField fullWidth size="small" label="Client Name" value={meta.clientName}

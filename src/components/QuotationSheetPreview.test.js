@@ -24,3 +24,15 @@ test('preview uses the printed header, seven columns and merged photo above desc
  expect(html).toContain('Payment before delivery');
  expect(html).not.toContain('Old author');
 });
+
+ test('letterhead always uses sales or selected lead owner, not client email or old template email',()=>{
+  const render=meta=>renderToStaticMarkup(<QuotationSheetPreview meta={meta} printTemplate={template} rows={[]} pricing={{}} />);
+  const detached=render({clientEmail:'customer@example.test',leadSourceEmail:'stale@example.test',leadAttached:false});
+  expect(detached).toContain('Email ID: sales@ridosports.com / sales2@ridosports.com');
+  expect(detached).not.toContain('Email ID: customer@example.test');
+  expect(detached).not.toContain('Email ID: sample');
+  const attached=render({clientEmail:'customer@example.test',leadSourceEmail:'owner@example.test',leadAttached:true,leadId:'LEAD-1'});
+  expect(attached).toContain('Email ID: owner@example.test');
+  expect(attached).not.toContain('Email ID: customer@example.test');
+  expect(render({leadAttached:true,leadId:'LEAD-1'})).toContain('Lead owner email unavailable');
+});

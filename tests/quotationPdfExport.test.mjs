@@ -34,7 +34,7 @@ test("quotation builder posts PDF exports to the native quotations API", async (
   assert.match(exporter, /dependencies\.copy \|\| copyNewTemplate/);
   assert.match(exporter, /dependencies\.populate \|\| populateNewTemplate/);
   assert.match(exporter, /range: `E2:L\$\{110 \+ extraRows\}`/);
-  assert.match(exporter, /templateRange\("E8"\)[\s\S]{0,100}meta\.clientEmail/);
+  assert.match(exporter, /templateRange\("E8"\)[\s\S]{0,100}quotationContactLine\(meta\)/);
   assert.match(exporter, /top_margin: "0\.2"/);
   assert.match(exporter, /startIndex: shifted\(80\) - 1 \+ terms\.length, endIndex: shifted\(99\)/);
   assert.match(exporter, /wrapStrategy: "WRAP"/);

@@ -1,5 +1,6 @@
 import { quotationOutputRows } from './quotationOutput.js';
 import { quotationImageDisplay } from './quotationImageDisplay.js';
+import { quotationContactLine } from './quotationAuthor.js';
 import { quotationCommercialSummary, quotationPrintableCommercial } from './quotationCommercials.js';
 
 // New Template prints E:L. Only G and H are combined; all other proportions
@@ -10,7 +11,7 @@ export const DEFAULT_PRINT_COLUMNS = [47, 100, 250, 332, 69, 67, 90, 112];
 export const PRINT_COLUMN_LABELS = ['S.No', 'Item', 'Item Image / Description', 'Unit', 'Quantity', 'Unit Price', 'Total Amount'];
 export const DEFAULT_PRINT_COMPANY_LINES = [
   'DESAN INTERNATIONAL', 'F3 First Floor Manish Chambers', 'LSC Pkt-B',
-  'Mayur Vihar- II, Delhi-110091', 'GSTIN: 07AENPB8424N1Z4', 'Email ID: nisha@ridosports.com',
+  'Mayur Vihar- II, Delhi-110091', 'GSTIN: 07AENPB8424N1Z4', quotationContactLine(),
 ];
 
 // Conservative Montserrat glyph advances, in em. A fixed-column numeric field

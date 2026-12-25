@@ -34,9 +34,9 @@ export function resolveLeadOwnerIdentity(owner, loginRows = []) {
   const key = normalized(owner);
   const fields = [...NAME_FIELDS, ...EMAIL_FIELDS, 'User ID', 'Employee ID', 'Login ID'];
   const matches = key ? loginRows.filter(row => fields.some(field => normalized(row[field]) === key)) : [];
-  const emails = new Set(matches.map(row => normalized(pick(row, EMAIL_FIELDS))).filter(Boolean));
-  if (!matches.length || emails.size > 1) return { name: 'Team Rido', email: '' };
-  const row = matches[0];
-  const name = pick(row, NAME_FIELDS.filter(field => field !== 'Login Username'));
+  const emails = new Set(matches.map(row => normalized(pick(row, EMAIL_FIELDS))).filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)));
+  if (!matches.length || emails.size !== 1) return { name: 'Team Rido', email: '' };
+  const row = matches.find(entry => emails.has(normalized(pick(entry, EMAIL_FIELDS))));
+  const name = pick(row, NAME_FIELDS);
   return { name: name && !/^[\d\s]+$/.test(name) && !name.includes('@') ? name : 'Team Rido', email: pick(row, EMAIL_FIELDS) };
 }

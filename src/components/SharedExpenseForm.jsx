@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useRef, useImperativeHandle, forwardRef } from "react";
 import { Alert, Autocomplete, Box, Button, Checkbox, Chip, Collapse, Divider, FormControl, Grid, InputLabel, MenuItem, Paper, Select, TextField, Typography } from "@mui/material";
-import { allocateSharedExpense, equalShares, fromPaise, toPaise, MAX_SHARED_SHEETS } from "../utils/sharedExpenseAllocation";
+import { allocateSharedExpense, customSharedExpenseTotal, fromPaise, MAX_SHARED_SHEETS } from "../utils/sharedExpenseAllocation";
 
 const money = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -23,33 +23,29 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
     setExpense((current) => ({ ...current, [key]: value, ...(key === "Head Name" ? { Subcategory: "" } : {}) }));
     setError("");
   };
-  const allocations = useMemo(() => selected.map((opt) => ({ costSheetId: opt.id, amount: custom[opt.id] ?? "" })), [selected, custom]);
+  const allocations = useMemo(() => selected.map((opt) => ({ costSheetId: opt.id, amount: custom[opt.id]?.amount ?? "", particular: custom[opt.id]?.particular ?? "" })), [selected, custom]);
+  const customTotal = useMemo(() => {
+    try { return fromPaise(customSharedExpenseTotal(allocations, { partial: true })); }
+    catch { return null; }
+  }, [allocations]);
+  const setRow = (id, key, value) => {
+    setCustom(current => ({ ...current, [id]: { ...current[id], [key]: value } }));
+    setError("");
+  };
   const summary = useMemo(() => {
     try {
-      const rows = allocateSharedExpense({ totalAmount: expense["Total Amount"], gstPct: expense["GST %"], allocations, splitMode });
+      const rows = allocateSharedExpense({ totalAmount: splitMode === "custom" ? customTotal ?? "" : expense["Total Amount"], gstPct: expense["GST %"], allocations, splitMode });
       return { rows, problem: "" };
     } catch (e) { return { rows: [], problem: e.message }; }
-  }, [expense, allocations, splitMode]);
-  const remaining = useMemo(() => {
-    if (splitMode !== "custom") return null;
-    try {
-      return toPaise(expense["Total Amount"]) - allocations.reduce((sum, row) => sum + (row.amount === "" ? 0 : toPaise(row.amount)), 0);
-    } catch { return null; }
-  }, [expense, allocations, splitMode]);
+  }, [expense, allocations, splitMode, customTotal]);
   const changeSplit = (mode) => {
-    if (mode === "custom" && splitMode === "equal") {
-      try {
-        const amounts = equalShares(toPaise(expense["Total Amount"]), selected.length);
-        setCustom(Object.fromEntries(selected.map((opt, i) => [opt.id, fromPaise(amounts[i])])));
-      } catch { setCustom({}); }
-    }
     setSplitMode(mode);
     setError("");
   };
   const submit = async () => {
     if (saving.current || busy || submittedUnconfirmed) return;
-    if (!expense["Expense Paid To"].trim() || !expense.Particular.trim() || !expense["Head Name"] || !expense["Payment Status"] || !expense["Expense Date"]) {
-      setError("Enter the person, particular, head, date and payment status.");
+    if (!expense["Expense Paid To"].trim() || (splitMode === "equal" && !expense.Particular.trim()) || !expense["Head Name"] || !expense["Payment Status"] || !expense["Expense Date"]) {
+      setError(splitMode === "equal" ? "Enter the person, particular, head, date and payment status." : "Enter the person, head, date and payment status.");
       return;
     }
     if (summary.problem) { setError(summary.problem); return; }
@@ -57,7 +53,7 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
     saving.current = true;
     setError("");
     try {
-      await onSave({ expense, allocations, splitMode, requestId: requestId.current });
+      await onSave({ expense: splitMode === "custom" ? { ...expense, Particular: "", "Total Amount": customTotal } : expense, allocations: splitMode === "custom" ? allocations : allocations.map(({ costSheetId }) => ({ costSheetId })), splitMode, requestId: requestId.current });
     } catch (e) {
       setError(e.message || "Unable to save the shared expense.");
       if (/could not be confirmed|refresh and check/i.test(e.message || "")) setSubmittedUnconfirmed(true);
@@ -76,9 +72,13 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
   );
   return (
     <Box sx={{ display: "grid", gap: 1.5, minWidth: 0 }}>
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>Record a single expense for a person and allocate the total across their sites. Cost sheet ownership does not change.</Typography>
+      <Typography variant="body2" sx={{ color: "text.secondary" }}>Record expenses for one person across their sites. Equal split shares one particular and total; custom split uses individual particulars and amounts on each cost sheet. Ownership does not change.</Typography>
       <Paper variant="outlined" sx={{ borderRadius: 2, p: { xs: 1.5, sm: 2 } }}>
         <Typography sx={{ fontWeight: 800, mb: 1.5 }}>1. Expense details</Typography>
+        <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1, mb: 1.5 }}>
+          <Button variant={splitMode === "equal" ? "contained" : "outlined"} disabled={locked} onClick={() => changeSplit("equal")} sx={{ textTransform: "none" }}>Equal split</Button>
+          <Button variant={splitMode === "custom" ? "contained" : "outlined"} disabled={locked} onClick={() => changeSplit("custom")} sx={{ textTransform: "none" }}>Custom split</Button>
+        </Box>
         <Grid container spacing={1.5}>
           <Grid item xs={12} sm={6}>
             <Autocomplete freeSolo options={people} inputValue={expense["Expense Paid To"]} onInputChange={(_, value) => set("Expense Paid To", value)} disabled={locked}
@@ -87,8 +87,10 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
           <Grid item xs={12} sm={6}>{text("Expense Date", { type: "date", required: true, InputLabelProps: { shrink: true } })}</Grid>
           <Grid item xs={12} sm={6}>{select("Head Name", validation.heads || [])}</Grid>
           <Grid item xs={12} sm={6}>{select("Subcategory", validation.subcategories?.[expense["Head Name"]] || [])}</Grid>
-          <Grid item xs={12}>{text("Particular", { required: true, placeholder: "e.g. Site supervisor travel" })}</Grid>
-          <Grid item xs={12} sm={7}>{text("Total Amount", { required: true, label: "Total expense incl. GST (₹)", inputProps: { inputMode: "decimal" } })}</Grid>
+          {splitMode === "equal" ? <>
+            <Grid item xs={12}>{text("Particular", { required: true, placeholder: "e.g. Site supervisor travel" })}</Grid>
+            <Grid item xs={12} sm={7}>{text("Total Amount", { required: true, label: "Total expense incl. GST (₹)", inputProps: { inputMode: "decimal" } })}</Grid>
+          </> : <Grid item xs={12} sm={7}><Paper variant="outlined" sx={{ px: 1.5, py: 0.9 }}><Typography variant="caption" color="text.secondary">Total expense incl. GST · calculated from rows</Typography><Typography fontWeight={800} aria-live="polite" data-testid="custom-expense-total">{customTotal === null ? "Check row amounts" : "₹ " + money(customTotal)}</Typography></Paper></Grid>}
           <Grid item xs={12} sm={5}>{text("GST %", { inputProps: { inputMode: "decimal" }, placeholder: "0" })}</Grid>
           <Grid item xs={12} sm={6}>{select("Payment Status", validation.paymentStatus || [])}</Grid>
           <Grid item xs={12} sm={6}>{select("Payment Source", ["Company Paid", "Pending"])}</Grid>
@@ -117,21 +119,21 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
         />
         <Typography variant="caption" color="text.secondary">{selected.length} sites selected · minimum 2</Typography>
         <Divider sx={{ my: 1.5 }} />
-        <Typography sx={{ fontWeight: 800, mb: 1 }}>3. Allocate the expense</Typography>
-        <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1, mb: 1.5 }}>
-          <Button variant={splitMode === "equal" ? "contained" : "outlined"} disabled={locked} onClick={() => changeSplit("equal")} sx={{ textTransform: "none" }}>Equal split</Button>
-          <Button variant={splitMode === "custom" ? "contained" : "outlined"} disabled={locked} onClick={() => changeSplit("custom")} sx={{ textTransform: "none" }}>Custom amount</Button>
-        </Box>
+        <Typography sx={{ fontWeight: 800, mb: 1 }}>{splitMode === "custom" ? "3. Enter particulars and amount for each cost sheet" : "3. Allocate the expense"}</Typography>
+        {splitMode === "custom" && <Typography variant="caption" color="text.secondary">Each row is recorded separately. Enter its own particulars and GST-inclusive amount.</Typography>}
         {selected.map((opt, idx) => {
           const preview = summary.rows[idx];
           return (
-            <Box key={opt.id} sx={{ py: 1, borderBottom: "1px solid #eee", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(100px, 38%)", alignItems: "center", gap: 1 }}>
+            <Box key={opt.id} sx={{ py: 1.25, borderBottom: "1px solid #eee", display: "grid", gridTemplateColumns: splitMode === "custom" ? { xs: "minmax(0, 1fr)", sm: "minmax(0, 1fr) minmax(0, 1.3fr) minmax(110px, 0.7fr)" } : "minmax(0, 1fr) minmax(100px, 38%)", alignItems: "center", gap: 1 }}>
               <Box sx={{ minWidth: 0 }}><Typography fontWeight={700} variant="body2" sx={{ overflowWrap: "anywhere" }}>{opt.row?.["Linked Entity Name"] || opt.id}</Typography><Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{opt.id}</Typography></Box>
-              {splitMode === "custom" ? <TextField size="small" fullWidth label="Share (₹)" value={custom[opt.id] ?? ""} disabled={locked} onChange={(e) => { setCustom((p) => ({ ...p, [opt.id]: e.target.value })); setError(""); }} inputProps={{ "aria-label": `Share of ${opt.id}`, inputMode: "decimal" }} sx={fieldStyle} /> : <Typography align="right" fontWeight={800}>{preview ? `₹ ${money(preview.totalAmount)}` : "—"}</Typography>}
+              {splitMode === "custom" ? <>
+                <TextField size="small" fullWidth required label="Particulars" value={custom[opt.id]?.particular ?? ""} disabled={locked} onChange={(e) => setRow(opt.id, "particular", e.target.value)} inputProps={{ "aria-label": `Particulars for ${opt.id}` }} multiline maxRows={3} sx={fieldStyle} />
+                <TextField size="small" fullWidth required label="Amount (₹)" value={custom[opt.id]?.amount ?? ""} disabled={locked} onChange={(e) => setRow(opt.id, "amount", e.target.value)} inputProps={{ "aria-label": `Amount for ${opt.id}`, inputMode: "decimal" }} sx={fieldStyle} />
+              </> : <Typography align="right" fontWeight={800}>{preview ? `₹ ${money(preview.totalAmount)}` : "—"}</Typography>}
             </Box>
           );
         })}
-        {remaining !== null && <Typography sx={{ mt: 1, fontWeight: 700, color: remaining === 0 ? "success.main" : "warning.main" }}>Unallocated: ₹ {money(remaining / 100)}</Typography>}
+        {splitMode === "custom" && <Typography sx={{ mt: 1, fontWeight: 800 }} aria-live="polite">{customTotal === null ? "Check row amounts" : `Total: ₹ ${money(customTotal)}`}</Typography>}
         {summary.rows.length > 0 && (
           <Alert severity="success" sx={{ mt: 1.5 }}>Allocated ₹ {money(summary.rows.reduce((sum, row) => sum + row.totalAmount, 0))} across {summary.rows.length} sites. GST is apportioned without duplicating the expense.</Alert>
         )}

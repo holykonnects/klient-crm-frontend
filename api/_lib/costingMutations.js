@@ -1,5 +1,5 @@
 import { prepareSiteExpenseBatch } from "../../src/utils/siteExpenseBatch.js";
-import { allocateSharedExpense, toPaise } from "../../src/utils/sharedExpenseAllocation.js";
+import { allocateSharedExpense, customSharedExpenseTotal, fromPaise, toPaise } from "../../src/utils/sharedExpenseAllocation.js";
 import {
   openCostingStore, TABLE, COST_HEADERS, LINE_HEADERS, ADVANCE_HEADERS, REQUEST_HEADERS,
   clean, number, active, newId, dateMs, costFormulas, advanceFormulas,
@@ -201,7 +201,7 @@ export async function mutateCosting(payload, validation, openStore = openCosting
   } else if (action === "addSharedExpense") {
     const { expense = {}, requestId = "", allocations, splitMode } = data;
     if (!/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error("Invalid shared expense reference");
-    if (!clean(expense["Expense Paid To"]) || !clean(expense.Particular) || !clean(expense["Head Name"]) || !clean(expense["Expense Date"]) || !clean(expense["Payment Status"])) throw new Error("Enter the person, expense date, particular, head and payment status");
+    if (!clean(expense["Expense Paid To"]) || (splitMode === "equal" && !clean(expense.Particular)) || !clean(expense["Head Name"]) || !clean(expense["Expense Date"]) || !clean(expense["Payment Status"])) throw new Error(splitMode === "equal" ? "Enter the person, expense date, particular, head and payment status" : "Enter the person, expense date, head and payment status");
     if (!["Company Paid", "Pending"].includes(expense["Payment Source"])) throw new Error("Shared expense must be company paid or pending; advances remain linked to individual sheets");
     const shares = allocateSharedExpense({ totalAmount: expense["Total Amount"], gstPct: expense["GST %"], allocations, splitMode });
     const sharedId = "SHARED-" + requestId;
@@ -216,12 +216,13 @@ export async function mutateCosting(payload, validation, openStore = openCosting
     for (const share of shares) {
       const fields = ["Expense Paid To", "Head Name", "Subcategory", "Expense Date", "Entered By", "Particular", "Details", "Payment Status", "Payment Source", "Attachment Link", "Voucher/Invoice No"];
       const row = Object.fromEntries(fields.map((key) => [key, clean(expense[key])]));
+      if (splitMode === "custom") row.Particular = share.particular;
       addItems([{ ...row, "Entry Tag": "Shared Expense", "Shared Expense ID": sharedId,
         Amount: share.amount, "GST %": share.gstPct, "GST Amount": share.gstAmount, "Total Amount": share.totalAmount,
         QTY: "", Rate: "", "Advance ID": "", "Advance Applied Amount": "",
       }], share.costSheetId);
     }
-    result = { count: shares.length, sharedExpenseId: sharedId, totalAmount: expense["Total Amount"] };
+    result = { count: shares.length, sharedExpenseId: sharedId, totalAmount: splitMode === "custom" ? fromPaise(customSharedExpenseTotal(allocations)) : expense["Total Amount"] };
   } else if (action === "addLineItem" || action === "addLineItemsBatch") {
     addItems(action === "addLineItem" ? [data] : data.items, data.costSheetId);
     result = { count: added.length };

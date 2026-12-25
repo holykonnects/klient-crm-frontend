@@ -10,7 +10,25 @@ export function toPaise(value, label = "Amount") {
   if (paise > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`${label} is too large.`);
   return Number(paise);
 }
-export const fromPaise = (paise) => (paise / 100).toFixed(2);
+export const fromPaise = (paise) => {
+  const n = BigInt(paise), sign = n < 0n ? "-" : "", abs = n < 0n ? -n : n;
+  return sign + (abs / 100n) + "." + String(abs % 100n).padStart(2, "0");
+};
+
+// The row values are authoritative in custom mode. Allow a partial total for
+// the form while it is being filled, but enforce every positive share on save.
+export function customSharedExpenseTotal(allocations, { partial = false } = {}) {
+  if (!Array.isArray(allocations)) throw new Error("Choose cost sheets.");
+  let total = 0n;
+  for (const [i, row] of allocations.entries()) {
+    if (partial && String(row?.amount ?? "").trim() === "") continue;
+    const amount = toPaise(row?.amount, `Amount for site ${i + 1}`);
+    if (!partial && amount <= 0) throw new Error("Every site share must be positive.");
+    total += BigInt(amount);
+  }
+  if (total > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Expense total is too large.");
+  return Number(total);
+}
 
 export function equalShares(total, count) {
   if (!Number.isSafeInteger(total) || total <= 0 || !Number.isInteger(count) || count < 2 || count > MAX_SHARED_SHEETS || total < count) {
@@ -21,13 +39,20 @@ export function equalShares(total, count) {
 }
 
 export function allocateSharedExpense({ totalAmount, gstPct = 0, allocations, splitMode }) {
-  const total = toPaise(totalAmount, "Expense total");
   const pct = toPaise(gstPct === "" ? 0 : gstPct, "GST %");
   if (pct > 10000) throw new Error("GST % must be between 0 and 100.");
   if (!Array.isArray(allocations) || allocations.length < 2 || allocations.length > MAX_SHARED_SHEETS) throw new Error("Select between 2 and 50 different cost sheets.");
   const ids = allocations.map((row) => String(row?.costSheetId ?? "").trim());
   if (ids.some((id) => !id) || new Set(ids).size !== ids.length) throw new Error("Choose different, valid cost sheets.");
   if (splitMode !== "equal" && splitMode !== "custom") throw new Error("Choose equal or custom allocation.");
+  const particulars = splitMode === "custom" ? allocations.map((row, i) => {
+    if (typeof row?.particular !== "string" || !row.particular.trim()) throw new Error(`Enter particulars for site ${i + 1} (${ids[i]}).`);
+    return row.particular.trim();
+  }) : [];
+  const total = splitMode === "custom" ? customSharedExpenseTotal(allocations) : toPaise(totalAmount, "Expense total");
+  if (splitMode === "custom" && String(totalAmount ?? "").trim() !== "" && toPaise(totalAmount, "Expense total") !== total) {
+    throw new Error("The site amounts must add up exactly to the total.");
+  }
   const shares = splitMode === "equal" ? equalShares(total, ids.length) : allocations.map((row) => toPaise(row.amount, "Site share"));
   if (shares.some((n) => n <= 0) || shares.reduce((sum, n) => sum + BigInt(n), 0n) !== BigInt(total)) {
     throw new Error("Every site share must be positive, and the shares must add up exactly to the total.");
@@ -43,6 +68,6 @@ export function allocateSharedExpense({ totalAmount, gstPct = 0, allocations, sp
     const cumulativeTax = roundRatio(gst * cumulative, BigInt(total));
     const tax = Number(cumulativeTax - priorTax);
     priorTax = cumulativeTax;
-    return { costSheetId, amount: (share - tax) / 100, gstAmount: tax / 100, gstPct: pct / 100, totalAmount: share / 100 };
+    return { costSheetId, ...(splitMode === "custom" ? { particular: particulars[i] } : {}), amount: (share - tax) / 100, gstAmount: tax / 100, gstPct: pct / 100, totalAmount: share / 100 };
   });
 }

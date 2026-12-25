@@ -251,6 +251,7 @@ test("shared expense allocates exact gross, net and GST in one atomic batch", as
   assert.equal(value(rows[1], LINE_HEADERS, "Owner"), "Other");
   assert.equal(value(rows[1], LINE_HEADERS, "Expense Paid To"), "Supervisor");
   assert.equal(value(rows[0], LINE_HEADERS, "Entered By"), "Finance");
+  assert.ok(rows.every(r=>value(r, LINE_HEADERS, "Particular")==="Travel"));
   assert.ok(rows.every(r => value(r, LINE_HEADERS, "Shared Expense ID") === result.sharedExpenseId));
   assert.equal(batch.filter(r => r.addNamedRange).length, 1);
   for (const id of ["CS-1", "CS-2", "CS-3"]) assert.ok(batch.some(r => r.updateCells?.start.sheetId === 0 && r.updateCells?.rows[0].values[0].userEnteredValue.formulaValue?.includes(id)));
@@ -261,13 +262,20 @@ test("shared expense allocates exact gross, net and GST in one atomic batch", as
 
 test("custom shared expense validates exact sums, duplicates, missing/archived sheets and advances before writing", async () => {
   const expense = { "Expense Paid To": "Supervisor", Particular: "Travel", "Head Name": "Materials", "Expense Date": "2026-12-24", "Payment Status": "paid", "Payment Source": "Company Paid", "Total Amount": "12000", "GST %": "0" };
-  const data = { requestId: "00000000-0000-4000-8000-000000000002", expense, allocations: [{costSheetId:"CS-1", amount:"5000"},{costSheetId:"CS-2",amount:"7000"}], splitMode:"custom" };
+  const data = { requestId: "00000000-0000-4000-8000-000000000002", expense: {...expense,Particular:"SHARED TEXT MUST NOT BE COPIED"}, allocations: [{costSheetId:"CS-1", particular:"Local travel", amount:"5000"},{costSheetId:"CS-2",particular:"Site labour",amount:"7000"}], splitMode:"custom" };
   const valid = fixture({ costs: [cost, {...cost,"Cost Sheet ID":"CS-2"}] });
   await mutateCosting({ action: "addSharedExpense", data }, validation, valid.open);
-  assert.deepEqual(appended(valid.batches()[0],1).map(r=>value(r,LINE_HEADERS,"Total Amount")), [5000,7000]);
+  const rows=appended(valid.batches()[0],1);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Total Amount")), [5000,7000]);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Particular")), ["Local travel","Site labour"]);
+  assert.ok(rows.every(r=>value(r,LINE_HEADERS,"Expense Paid To")==="Supervisor"));
   const invalid = [
-    [{...data, allocations:[{costSheetId:"CS-1",amount:"5000"},{costSheetId:"CS-2",amount:"6999"}]}, /add up exactly/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
-    [{...data, allocations:[{costSheetId:"CS-1",amount:"5000"},{costSheetId:"CS-1",amount:"7000"}]}, /different/, [cost]],
+    [{...data, allocations:[{costSheetId:"CS-1",particular:"Travel",amount:"5000"},{costSheetId:"CS-2",particular:"Labour",amount:"6999"}]}, /add up exactly/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data, allocations:[{costSheetId:"CS-1",particular:"Travel",amount:"5000"},{costSheetId:"CS-1",particular:"Labour",amount:"7000"}]}, /different/, [cost]],
+    [{...data, allocations:[{...data.allocations[0],particular:"   "},data.allocations[1]]}, /particulars for site 1/i, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data, allocations:[{...data.allocations[0],particular:undefined},data.allocations[1]]}, /particulars for site 1/i, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data, allocations:[{...data.allocations[0],amount:"0"},data.allocations[1]]}, /positive/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data, allocations:[{...data.allocations[0],amount:"7.123"},data.allocations[1]]}, /two decimals/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
     [data, /not found/, [cost]],
     [data, /Archived/, [cost,{...cost,"Cost Sheet ID":"CS-2", Status:"Archived"}]],
     [{...data, expense:{...expense,"Payment Source":"Advance"}}, /advances/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
@@ -278,6 +286,20 @@ test("custom shared expense validates exact sums, duplicates, missing/archived s
     await assert.rejects(mutateCosting({ action:"addSharedExpense", data:input }, validation, f.open), error);
     assert.equal(f.batches().length, 0);
   }
+});
+
+test("custom expense derives total from independent rows and apportions GST exactly",async()=>{
+  const expense={"Expense Paid To":"Supervisor","Head Name":"Materials","Expense Date":"2026-12-25","Payment Status":"paid","Payment Source":"Company Paid","GST %":"18"};
+  const data={requestId:"00000000-0000-4000-8000-000000000003",expense,splitMode:"custom",allocations:[{costSheetId:"CS-1",particular:"  Parking  ",amount:"125.55"},{costSheetId:"CS-2",particular:"Site delivery",amount:"356.78"}]};
+  const f=fixture({costs:[cost,{...cost,"Cost Sheet ID":"CS-2",Owner:"Other"}]});
+  const result=await mutateCosting({action:"addSharedExpense",data},validation,f.open);
+  assert.equal(result.totalAmount,"482.33");assert.equal(result.count,2);assert.equal(f.batches().length,1);
+  const rows=appended(f.batches()[0],1);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Particular")),["Parking","Site delivery"]);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Total Amount")),[125.55,356.78]);
+  assert.equal(rows.reduce((total,r)=>total+Math.round(value(r,LINE_HEADERS,"GST Amount")*100),0),Math.round(48233*18/118));
+  assert.ok(rows.every(r=>value(r,LINE_HEADERS,"Shared Expense ID")===result.sharedExpenseId));
+  assert.equal(value(rows[1],LINE_HEADERS,"Owner"),"Other");
 });
 
 test("shared share edit retains attribution and exact existing tax rounding", async () => {

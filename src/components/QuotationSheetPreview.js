@@ -10,7 +10,7 @@ import QuotationRichTextEditor from './QuotationRichTextEditor';
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { isExportableQuotationRow } from './athleticRateLibrary';
 import { quotationGeneratedByEmail } from '../utils/quotationAuthor';
-import { printColumnPercentages, printPreviewModel, printMoney, printTitle, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT } from '../utils/quotationPrintPreviewModel';
+import { printColumnPercentages, printPreviewModel, printMoney, printTitle, printFitFontSize, quotePaperWidth, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT } from '../utils/quotationPrintPreviewModel';
 import './quotation-print-preview.css';
 
 function displayDate(value) {
@@ -160,9 +160,9 @@ function PrintPhoto({ src, label }) {
   </td>;
 }
 
-function PrintItems({ items }) {
+function PrintItems({ items, fit }) {
   return <>
-    <tr className="quote-print-column-head">{PRINT_COLUMN_LABELS.map(label => <th key={label} scope="col">{label}</th>)}</tr>
+    <tr className="quote-print-column-head">{PRINT_COLUMN_LABELS.map((label, column) => <th key={label} scope="col" style={fit(label, column, true)}>{label}</th>)}</tr>
     {!items.length && <tr><td colSpan={7} className="quote-print-empty">Select an item to populate the quotation output.</td></tr>}
     {items.map((item, index) => {
       const photo = Boolean(item.previewImage);
@@ -171,13 +171,13 @@ function PrintItems({ items }) {
         dangerouslySetInnerHTML={{ __html: safeRichHtml(item.descHtml, item.description) }} />;
       return <React.Fragment key={`${item.itemCode || item.itemLabel}-${index}`}>
         <tr className="quote-print-item">
-          <td rowSpan={span} className="quote-print-item-number">{item.serial}</td>
+          <td rowSpan={span} className="quote-print-item-number quote-print-atomic" style={fit(item.serial, 0)}>{item.serial}</td>
           <td rowSpan={span} className="quote-print-item-name">{item.itemLabel}</td>
           {photo ? <PrintPhoto key={item.previewImage} src={item.previewImage} label={item.itemLabel} /> : details}
           <td rowSpan={span} className="quote-print-item-unit">{item.unit || ''}</td>
-          <td rowSpan={span} className="quote-print-item-qty">{item.qty}</td>
-          <td rowSpan={span} className="quote-print-item-money">{printMoney(item.rate)}</td>
-          <td rowSpan={span} className="quote-print-item-money">{printMoney(item.amount)}</td>
+          <td rowSpan={span} className="quote-print-item-qty quote-print-atomic" style={fit(item.qty, 4)}>{item.qty}</td>
+          <td rowSpan={span} className="quote-print-item-money quote-print-atomic" style={fit(printMoney(item.rate), 5)}>{printMoney(item.rate)}</td>
+          <td rowSpan={span} className="quote-print-item-money quote-print-atomic" style={fit(printMoney(item.amount), 6)}>{printMoney(item.amount)}</td>
         </tr>
         {photo && <tr className="quote-print-item">{details}</tr>}
       </React.Fragment>;
@@ -185,11 +185,12 @@ function PrintItems({ items }) {
   </>;
 }
 
-function PrintSummary({ summary }) {
+function PrintSummary({ summary, fit }) {
   return summary.map((row, i) => <tr key={i} className={`quote-print-summary ${row.grand ? 'quote-print-grand' : ''}`}>
     <td colSpan={row.pct == null ? 6 : 5} className={`${row.subtotal ? 'quote-print-subtotal' : ''} ${row.label.startsWith('Freight') ? 'quote-print-freight' : ''}`}>{row.label}</td>
-    {row.pct != null && <td className="quote-print-summary-value">{row.pct}</td>}
-    <td className="quote-print-summary-value">{typeof row.value === 'number' ? printMoney(row.value) : row.value}</td>
+    {row.pct != null && <td className="quote-print-summary-value quote-print-atomic" style={fit(row.pct, 5)}>{row.pct}</td>}
+    <td className={`quote-print-summary-value ${typeof row.value === 'number' ? 'quote-print-atomic' : ''}`}
+      style={typeof row.value === 'number' ? fit(printMoney(row.value), 6) : undefined}>{typeof row.value === 'number' ? printMoney(row.value) : row.value}</td>
   </tr>);
 }
 
@@ -237,6 +238,12 @@ export default function QuotationSheetPreview({
   const exportable = rows.filter(row => isExportableQuotationRow(row, quoteType));
   const model = printPreviewModel({ quoteType, rows: exportable, pricing, sets, gstPct });
   const widths = printColumnPercentages(template?.columnWidths);
+  const innerWidth = quotePaperWidth(meta.layout) - 38.4;
+  const fit = (value, column, words = false) => {
+    const fitted = printFitFontSize(value, widths[column] * innerWidth / 100, QUOTATION_PRINT_FONT_PT * 4 / 3, { words, padding: 8 });
+    const minimum = QUOTATION_PRINT_MIN_ATOMIC_PT * 4 / 3;
+    return { fontSize: `${Math.max(minimum, fitted)}px`, ...(fitted < minimum ? { whiteSpace: 'normal', overflowWrap: 'break-word' } : {}) };
+  };
   const printedTerms = terms.map((term, index) => ({ term, index })).filter(({ term }) => termIsPopulated(term));
   const canEditTerms = Boolean(onTermChange || onTermAdd || onTermRemove || onTermsTypeChange);
   return <>
@@ -250,8 +257,8 @@ export default function QuotationSheetPreview({
         <colgroup>{widths.map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
         <tbody>
           <PreviewHeader meta={meta} template={template} />
-          <PrintItems items={model.items} />
-          <PrintSummary summary={model.summary} />
+          <PrintItems items={model.items} fit={fit} />
+          <PrintSummary summary={model.summary} fit={fit} />
           {printedTerms.map(({ term, index }, serial) => <tr key={index} className="quote-print-term">
             <td>{serial + 1}</td>
             <td colSpan={6} className="quotation-preview-rich-text">

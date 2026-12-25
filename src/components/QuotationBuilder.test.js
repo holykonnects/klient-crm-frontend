@@ -138,3 +138,67 @@ test('merged quote workflow charges All Items freight once and live print totals
    expect(host.querySelector('.quote-print-table').textContent).toContain('₹ 2,500');
  }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
 });
+
+test('saved quotations reload on open, a missing payload leaves the current quote intact, and retry restores saved items', async () => {
+  global.IS_REACT_ACT_ENVIRONMENT=true;
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  const oldFetch=global.fetch;
+  const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+  const row={category:'Football',subCategory:'Posts',itemCode:'GP',qty:3,rate:999,unit:'Pair',desc:'Saved historical specification'};
+  let resolveOpening, attempts=0;
+  global.fetch=jest.fn(async(url,options)=>{
+    if(url.includes('getCatalog'))return response({ok:true,data:catalogue});
+    if(url.includes('getLeadsForUser'))return response({ok:true,leads:[]});
+    if(url.includes('listQuotes'))return response({ok:true,quotes:[{quoteId:'Q-1',revision:2,quoteType:'standard',title:'Saved quote'}]});
+    if(url.includes('getQuote')) {
+      attempts++;
+      if(attempts===1) return new Promise(resolve=>{resolveOpening=resolve;});
+      return response({ok:true,quote:{payload:{quoteType:'standard',meta:{clientName:'Saved client'},items:[row],builderState:{rows:[row]}}}});
+    }
+    return response({ok:true});
+  });
+  const btn=(label,scope=host)=>[...scope.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+  const value=(line,name)=>document.getElementById([...line.querySelectorAll('label')].find(l=>l.textContent.trim()===name).htmlFor).value;
+  try {
+    await act(async()=>{root.render(<MemoryRouter initialEntries={[{pathname:'/quotation-builder',state:{assistantQuoteDraft:{clientName:'Current client',rows:[{...row,qty:2}]}}}]}><QuotationBuilder/></MemoryRouter>);await tick();await tick();});
+    await act(async()=>{btn('Saved Quotes').click();await tick();});
+    expect(document.body.textContent).toContain('Saved quote');
+    await act(async()=>{document.querySelector('button[aria-label="Open for editing"]').click();await tick()});
+    expect(document.body.textContent).toContain('Opening saved quotation');
+    expect(document.querySelector('button[aria-label="Open for editing"]').disabled).toBe(true);
+    await act(async()=>{resolveOpening(response({ok:true,quote:{}}));await tick();});
+    expect(document.body.textContent).toContain('Your current quote has not been changed');
+    expect(value(host.querySelector('section[aria-label="Quotation line 1"]'),'Quantity')).toBe('2');
+    await act(async()=>{document.querySelector('button[aria-label="Open for editing"]').click();await tick();});
+    expect(value(host.querySelector('section[aria-label="Quotation line 1"]'),'Quantity')).toBe('3');
+    expect(value(host.querySelector('section[aria-label="Quotation line 1"]'),'Unit price (₹)')).toBe('999');
+    expect(host.textContent).toContain('Saved quotation opened (v2)');
+    expect(global.fetch.mock.calls.filter(c=>c[0].includes('getQuote')).every(c=>c[1].cache==='no-store')).toBe(true);
+    await act(async()=>{btn('Saved Quotes').click();await tick();});
+    expect(global.fetch.mock.calls.filter(c=>c[0].includes('listQuotes'))).toHaveLength(2);
+  } finally {await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
+});
+
+test('saved athletic revision keeps historic library rows even if current defaults are empty', async () => {
+  global.IS_REACT_ACT_ENVIRONMENT=true;
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  const oldFetch=global.fetch;
+  const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+  const row={source:'rate-library',libraryKey:'historic-key',libraryItem:'Historic surfacing',scope:'Surface',qty:42,rate:321,unit:'Sqm',desc:'Historic saved specification',itemType:'Non Equipment',qtyDriver:'MANUAL',factor:42};
+  global.fetch=jest.fn(async(url)=>{
+    if(url.includes('getCatalog'))return response({ok:true,data:catalogue});
+    if(url.includes('getLeadsForUser'))return response({ok:true,leads:[]});
+    if(url.includes('listQuotes'))return response({ok:true,quotes:[{quoteId:'Q-2',revision:1,quoteType:'athletic',title:'Saved athletic quote'}]});
+    if(url.includes('getQuote'))return response({ok:true,quote:{payload:{quoteType:'athletic',meta:{clientName:'Historic client'},athletic:{},items:[row],builderState:{rows:[row]}}}});
+    return response({ok:true});
+  });
+  try {
+    await act(async()=>{root.render(<MemoryRouter><QuotationBuilder/></MemoryRouter>);await tick();});
+    await act(async()=>{[...host.querySelectorAll('button')].find(b=>b.textContent.trim()==='Saved Quotes').click();await tick();});
+    await act(async()=>{document.querySelector('button[aria-label="Open for editing"]').click();await tick();await tick();});
+    expect(host.textContent).toContain('Historic surfacing');
+    expect(host.textContent).toContain('Saved rates and quantities retained');
+    expect(host.querySelector('.quote-print-table').textContent).toContain('Historic saved specification');
+    expect(host.querySelector('.quote-print-table').textContent).toContain('13,482');
+  }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
+});

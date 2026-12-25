@@ -101,6 +101,32 @@ const emptyRow = {
   freight: '', installation: ''
 };
 
+const INITIAL_QUOTE_META = {
+    clientName: '', clientEmail: '', projectName: '', quotationNo: '',
+    dateISO: new Date().toISOString().slice(0, 10),
+    preparedBy: '', notes: '', layout: 'portrait',
+    leadSourceName: '', leadSourceEmail: '',
+    quotationTitle: '', clientBillingAddress: '', clientGstNumber: '',
+    tcType: 'Equipment'
+  };
+const INITIAL_QUOTE_PRICING = {
+    freightAmount: '',
+    installationAmount: '',
+    nonEquipmentDiscountPct: 0,
+    equipmentDiscountPct: 0,
+    nonEquipmentGstPct: 18,
+    equipmentGstPct: 18,
+    freightInstallGstPct: 18
+  };
+const INITIAL_ATHLETIC = {
+    preset: '400m - 8 lane benchmark', surfaceSystem: 'Full PUR System',
+    areaMethod: 'Preset benchmark area', civilWorks: 'Yes', drainageWorks: 'Yes',
+    trackEquipment: 'No', footballField: 'No', footballArea: '', footballPerimeter: '', optionalRateKeys: [], installation: 'Inclusive', lengthPerimeter: '', breadth: '',
+    laneWidth: 1.22, laneQuantity: '', manualArea: '', quotedSurfaceArea: '', drainPerimeter: '',
+    gstPct: 18, discountPct: 0, freightAmount: 0, certificationAmount: 0,
+    validityDays: 30, paymentTerms: '50% advance; balance as agreed'
+  };
+
 // helpers
 function isHttpUrl(s) { if (!s) return false; const t = String(s).trim(); return /^https?:\/\/\S+$/i.test(t); }
 function safeOpen(url) { const t = String(url || '').trim(); if (!isHttpUrl(t)) return false; window.open(t, '_blank', 'noopener,noreferrer'); return true; }
@@ -235,23 +261,8 @@ function QuotationBuilderContent() {
   const [specificationReferenceOpen, setSpecificationReferenceOpen] = useState(false);
   const [excludedAthleticLibraryKeys, setExcludedAthleticLibraryKeys] = useState([]);
   const [manageAthleticDefaults, setManageAthleticDefaults] = useState(true);
-  const [meta, setMeta] = useState({
-    clientName: '', clientEmail: '', projectName: '', quotationNo: '',
-    dateISO: new Date().toISOString().slice(0, 10),
-    preparedBy: '', notes: '', layout: 'portrait',
-    leadSourceName: '', leadSourceEmail: '',
-    quotationTitle: '', clientBillingAddress: '', clientGstNumber: '',
-    tcType: 'Equipment'
-  });
-  const [pricing, setPricing] = useState({
-    freightAmount: '',
-    installationAmount: '',
-    nonEquipmentDiscountPct: 0,
-    equipmentDiscountPct: 0,
-    nonEquipmentGstPct: 18,
-    equipmentGstPct: 18,
-    freightInstallGstPct: 18
-  });
+  const [meta, setMeta] = useState({ ...INITIAL_QUOTE_META });
+  const [pricing, setPricing] = useState({ ...INITIAL_QUOTE_PRICING });
   const [exporting, setExporting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [draftFeedback, setDraftFeedback] = useState(null);
@@ -259,18 +270,17 @@ function QuotationBuilderContent() {
   const [lastExport, setLastExport] = useState(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
-  const [athletic, setAthletic] = useState({
-    preset: '400m - 8 lane benchmark', surfaceSystem: 'Full PUR System',
-    areaMethod: 'Preset benchmark area', civilWorks: 'Yes', drainageWorks: 'Yes',
-    trackEquipment: 'No', footballField: 'No', footballArea: '', footballPerimeter: '', optionalRateKeys: [], installation: 'Inclusive', lengthPerimeter: '', breadth: '',
-    laneWidth: 1.22, laneQuantity: '', manualArea: '', quotedSurfaceArea: '', drainPerimeter: '',
-    gstPct: 18, discountPct: 0, freightAmount: 0, certificationAmount: 0,
-    validityDays: 30, paymentTerms: '50% advance; balance as agreed'
-  });
+  const [athletic, setAthletic] = useState({ ...INITIAL_ATHLETIC });
   const [quotationSets, setQuotationSets] = useState([]);
   const [setGstPct, setSetGstPct] = useState(18);
   const [savedDrafts, setSavedDrafts] = useState([]);
   const [draftsOpen, setDraftsOpen] = useState(false);
+  const [draftListLoading, setDraftListLoading] = useState(false);
+  const [draftListError, setDraftListError] = useState('');
+  const [draftOpenError, setDraftOpenError] = useState('');
+  const [draftListRevision, setDraftListRevision] = useState(0);
+  const [openingDraftId, setOpeningDraftId] = useState('');
+  const openingDraftRef = useRef(false);
   const [activeQuoteId, setActiveQuoteId] = useState('');
   const [descriptionEditor, setDescriptionEditor] = useState(null);
   const [imageSelector, setImageSelector] = useState(null);
@@ -404,21 +414,33 @@ function QuotationBuilderContent() {
   }, [attachLead, leadOptions]);
 
   useEffect(() => {
-    if (!user?.username) return;
-    fetchJSON(`${QUOTATION_API_URL}?action=listQuotes&user=${encodeURIComponent(user.username)}`)
+    if (!draftsOpen || !user?.username) return undefined;
+    const controller = new AbortController();
+    let active = true;
+    setDraftListLoading(true);
+    setDraftListError('');
+    const localDrafts = () => {
+      try {
+        const value = JSON.parse(localStorage.getItem(`rido-quotation-drafts:${user.username}`) || '[]');
+        return Array.isArray(value) ? value.filter(draft => draft.payload) : [];
+      } catch { return []; }
+    };
+    fetchJSON(`${QUOTATION_API_URL}?action=listQuotes&user=${encodeURIComponent(user.username)}`, { cache: 'no-store', signal: controller.signal })
       .then(result => {
-        if (!result.ok) throw new Error(result.error || 'Saved quotes could not be loaded');
-        setSavedDrafts(result.quotes || []);
+        if (!result.ok || !Array.isArray(result.quotes)) throw new Error(result.error || 'Saved quotes could not be loaded');
+        if (!active) return;
+        const remoteIds = new Set(result.quotes.map(draft => draft.quoteId));
+        setSavedDrafts([...localDrafts().filter(draft => !remoteIds.has(draft.quoteId)), ...result.quotes]);
       })
-      .catch(() => {
-        try {
-          const value = JSON.parse(localStorage.getItem(`rido-quotation-drafts:${user.username}`) || '[]');
-          setSavedDrafts(Array.isArray(value) ? value : []);
-        } catch {
-          setSavedDrafts([]);
-        }
-      });
-  }, [user?.username]);
+      .catch(error => {
+        if (!active) return;
+        setDraftListError(error.message || 'Saved quotes could not be loaded');
+        const fallback = localDrafts();
+        setSavedDrafts(current => [...fallback, ...current.filter(draft => !fallback.some(local => local.quoteId === draft.quoteId))]);
+      })
+      .finally(() => { if (active) setDraftListLoading(false); });
+    return () => { active = false; controller.abort(); };
+  }, [draftsOpen, draftListRevision, user?.username]);
 
   const standardPricing = useMemo(() => applyQuotationCommercialPricing(pricing, commercialSettings), [pricing, commercialSettings]);
   const totals = useMemo(() => calculateItemTotals(rows.filter(row => isExportableQuotationRow(row, quoteType)), standardPricing), [rows, standardPricing, quoteType]);
@@ -681,8 +703,15 @@ function QuotationBuilderContent() {
 
   const persistDrafts = (next) => {
     try {
-      localStorage.setItem(`rido-quotation-drafts:${user.username}`, JSON.stringify(next));
-      setSavedDrafts(next);
+      const key = `rido-quotation-drafts:${user.username}`;
+      let existing = [];
+      try {
+        const previous = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(previous)) existing = previous;
+      } catch { /* a malformed cache cannot block this local save */ }
+      const merged = [...next, ...existing.filter(draft => !next.some(record => record.quoteId === draft.quoteId))];
+      localStorage.setItem(key, JSON.stringify(merged));
+      setSavedDrafts(merged);
       return true;
     } catch (error) {
       console.error('Save quotation draft error:', error);
@@ -747,51 +776,69 @@ function QuotationBuilderContent() {
   };
 
   const openDraft = async (record, duplicate = false) => {
-    let payload = record.payload;
-    if (!payload) {
-      try {
-        const result = await fetchJSON(`${QUOTATION_API_URL}?action=getQuote&user=${encodeURIComponent(user?.username || '')}&quoteId=${encodeURIComponent(record.quoteId)}&revision=${encodeURIComponent(record.revision || '')}`);
+    if (openingDraftRef.current) return;
+    openingDraftRef.current = true;
+    setOpeningDraftId(record.quoteId);
+    setDraftOpenError('');
+    try {
+      let payload = record.payload;
+      if (!payload) {
+        const result = await fetchJSON(`${QUOTATION_API_URL}?action=getQuote&user=${encodeURIComponent(user?.username || '')}&quoteId=${encodeURIComponent(record.quoteId)}&revision=${encodeURIComponent(record.revision || '')}`, { cache: 'no-store' });
         if (!result.ok) throw new Error(result.error || 'Saved quote could not be opened');
         payload = result.quote?.payload;
-      } catch (error) {
-        console.error(error);
-        alert(error.message || 'Saved quote could not be opened');
-        return;
       }
-    }
-    payload = payload || {};
-    const draftMeta = payload.meta || {};
-    const draftQuoteType = payload.quoteType || 'standard';
-    const draftRows = (payload.builderState?.rows || []).map(row => autoQuotationImage(row, catalogOptions, { athletic: draftQuoteType === 'athletic' }));
-    setQuoteType(draftQuoteType);
-    setMeta(current => ({ ...current, ...draftMeta }));
-    setPricing(current => ({ ...current, ...(payload.builderState?.rawPricing || payload.pricing || {}) }));
-    setAthletic(current => ({ ...current, footballField: 'No', footballArea: '', footballPerimeter: '', optionalRateKeys: [], ...(payload.athletic || {}) }));
-    setCommercialSettings(payload.builderState?.commercialSettings || {});
-    setAthleticCommercialSettings(payload.builderState?.athleticCommercialSettings || {});
-    setQuotationSets(normalizeSets(payload.setQuotation?.sets || []));
-    setSetGstPct(payload.setQuotation?.gstPct ?? 18);
-    if (draftQuoteType === 'athletic') {
-      setAthleticRows(draftRows);
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('The selected quotation did not contain saved details.');
+      const draftMeta = payload.meta || {};
+      const draftQuoteType = payload.quoteType || record.quoteType || 'standard';
+      if (!['standard', 'athletic', 'project-set'].includes(draftQuoteType)) throw new Error('Unknown saved quotation type.');
+      // Older revisions may only contain exported items, not the additional UI state.
+      const savedRows = payload.builderState?.rows;
+      const exportRows = payload.items;
+      if (draftQuoteType !== 'project-set' && !Array.isArray(savedRows) && !Array.isArray(exportRows)) throw new Error('The saved quotation has no item data.');
+      if (draftQuoteType === 'project-set' && !Array.isArray(payload.setQuotation?.sets)) throw new Error('The saved quotation has no project sets.');
+      const sourceRows = Array.isArray(savedRows) && (savedRows.length || !exportRows?.length)
+        ? savedRows : (exportRows || []).map(item => ({ ...emptyRow, ...item, libraryItem: item.source === 'rate-library' ? item.displayItem : item.libraryItem, desc: item.descOverride ?? item.desc ?? '', descHtml: item.descHtml || plainTextToHtml(item.descOverride ?? item.desc ?? ''), itemCode: item.itemCode || (item.source !== 'rate-library' ? item.displayItem : '') }));
+      const draftRows = (sourceRows || []).map(row => autoQuotationImage(row, catalogOptions, { athletic: draftQuoteType === 'athletic' }));
+      const draftSets = normalizeSets(payload.setQuotation?.sets || []);
+      // Do not change any existing quote until the selected revision is validated.
+      setQuoteType(draftQuoteType);
+      setExpandedLine(null);
+      setQuoteOptionsOpen(false);
+      setMeta({ ...INITIAL_QUOTE_META, ...draftMeta });
+      setPricing({ ...INITIAL_QUOTE_PRICING, ...(payload.builderState?.rawPricing || payload.pricing || {}) });
+      setAthletic({ ...INITIAL_ATHLETIC, ...(payload.athletic || {}) });
+      setCommercialSettings(payload.builderState?.commercialSettings || {});
+      setAthleticCommercialSettings(payload.builderState?.athleticCommercialSettings || {});
+      setQuotationSets(draftSets);
+      setSetGstPct(payload.setQuotation?.gstPct ?? 18);
+      setStandardRows(draftQuoteType === 'athletic' ? [] : draftRows);
+      setAthleticRows(draftQuoteType === 'athletic' ? draftRows : []);
       setExcludedAthleticLibraryKeys(payload.builderState?.excludedAthleticLibraryKeys || []);
-      setManageAthleticDefaults(true);
-    } else {
-      setStandardRows(draftRows);
+      // Opening a saved revision must retain its actual rows, quantities and rates.
+      // The existing Reload defaults button remains available when the user wants current library data.
+      setManageAthleticDefaults(draftQuoteType !== 'athletic');
+      setAttachLead(payload.builderState?.attachLead || payload.attach?.leadDisplay || '');
+      if (payload.builderState?.termsByType) {
+        setTermsByType(payload.builderState.termsByType);
+      } else if (Array.isArray(draftMeta.termsAndConditions)) {
+        setTermsByType({ [draftMeta.tcType || 'Equipment']: draftMeta.termsAndConditions });
+      } else {
+        setTermsByType({});
+      }
+      setActiveQuoteId(duplicate ? '' : record.quoteId);
+      if (duplicate) setMeta(current => ({ ...current, quotationNo: '', quotationTitle: current.quotationTitle ? `${current.quotationTitle} copy` : '' }));
+      setLastExport(!duplicate && (record.pdfUrl || record.workingCopyUrl) ? {
+        url: record.pdfUrl || '', workingCopyUrl: record.workingCopyUrl || '', name: record.title || ''
+      } : null);
+      setDraftFeedback({ severity: 'success', text: duplicate ? 'Saved quotation copied into a new unsaved draft.' : `Saved quotation opened${record.revision ? ' (v' + record.revision + ')' : ''}.` });
+      setDraftsOpen(false);
+    } catch (error) {
+      console.error(error);
+      setDraftOpenError(error.message || 'Saved quote could not be opened. Please try again.');
+    } finally {
+      openingDraftRef.current = false;
+      setOpeningDraftId('');
     }
-    setAttachLead(payload.builderState?.attachLead || payload.attach?.leadDisplay || '');
-    if (payload.builderState?.termsByType) {
-      setTermsByType(payload.builderState.termsByType);
-    } else if (Array.isArray(draftMeta.termsAndConditions)) {
-      setTermsByType({ [draftMeta.tcType || 'Equipment']: draftMeta.termsAndConditions });
-    } else {
-      setTermsByType({});
-    }
-    setActiveQuoteId(duplicate ? '' : record.quoteId);
-    if (duplicate) setMeta(current => ({ ...current, quotationNo: '', quotationTitle: current.quotationTitle ? `${current.quotationTitle} copy` : '' }));
-    setDraftsOpen(false);
-    setLastExport(record.pdfUrl || record.workingCopyUrl ? {
-      url: record.pdfUrl || '', workingCopyUrl: record.workingCopyUrl || '', name: record.title || ''
-    } : null);
   };
 
   const exportSetExcel = async () => {
@@ -914,7 +961,7 @@ function QuotationBuilderContent() {
           <Tooltip title="Reload Equipment BD and quote configuration without clearing the draft">
             <span><IconButton aria-label="Refresh quotation catalogue" disabled={catalogLoading} onClick={() => setCatalogRevision(value => value + 1)} sx={{ border: '1px solid #cbd5e1', borderRadius: 1.5 }}><RefreshIcon /></IconButton></span>
           </Tooltip>
-          <Tooltip title="Open saved quotation revisions"><Button variant="outlined" startIcon={<FolderOpen />} onClick={() => setDraftsOpen(true)} sx={{ borderRadius: 1.5 }}>Saved Quotes</Button></Tooltip>
+          <Tooltip title="Open saved quotation revisions"><Button variant="outlined" startIcon={<FolderOpen />} onClick={() => { setDraftOpenError(''); setDraftsOpen(true); }} sx={{ borderRadius: 1.5 }}>Saved Quotes</Button></Tooltip>
           <Tooltip title="Save a new quotation revision"><Button variant="outlined" startIcon={<SaveOutlined />} onClick={saveDraftFromToolbar} disabled={savingDraft || exporting} sx={{ borderRadius: 1.5 }}>{savingDraft ? 'Saving…' : 'Save Draft'}</Button></Tooltip>
           <FormControl size="small" sx={{ minWidth: 230, ...fieldSx }}>
             <InputLabel>Quotation Type</InputLabel>
@@ -1247,7 +1294,7 @@ function QuotationBuilderContent() {
                 <Typography sx={{ ...sectionTitleSx, mb: 0 }}>{quoteType === 'athletic' ? 'Athletic Quotation Items' : 'Quotation Items'}</Typography>
                 <Typography sx={{ mt: 0.5, fontSize: '0.75rem', color: '#64748b' }}>
                   {quoteType === 'athletic'
-                    ? `${rows.filter(row => row.source === 'rate-library').length} enabled defaults from the Athletic Rate Library. Rates and calculations follow Administration; quotation overrides stay local.`
+                    ? manageAthleticDefaults ? `${rows.filter(row => row.source === 'rate-library').length} enabled defaults from the Athletic Rate Library. Rates and calculations follow Administration; quotation overrides stay local.` : 'Saved rates and quantities retained. To apply current Athletic Rate Library defaults, use Options → Reload defaults.'
                     : 'Dropdowns and item details are supplied by Equipment BD.'}
                 </Typography>
               </Box>
@@ -1480,7 +1527,12 @@ function QuotationBuilderContent() {
       <QuotationDraftsDialog
         open={draftsOpen}
         drafts={savedDrafts}
-        onClose={() => setDraftsOpen(false)}
+        loading={draftListLoading}
+        listError={draftListError}
+        openError={draftOpenError}
+        openingDraftId={openingDraftId}
+        onRefresh={() => { setDraftOpenError(''); setDraftListRevision(value => value + 1); }}
+        onClose={() => { if (!openingDraftRef.current) setDraftsOpen(false); }}
         onOpen={(draft) => openDraft(draft, false)}
         onDuplicate={(draft) => openDraft(draft, true)}
       />

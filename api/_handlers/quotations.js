@@ -449,6 +449,7 @@ export default async function handler(req, res) {
       }
       if (action === "getLeadsForUser") return res.status(200).json(await getLeadsForUser(req.query.user));
       if (action === "listQuotes") {
+        res.setHeader("Cache-Control", "private, no-store");
         try { return res.status(200).json(await listSavedQuotes(req.query.user)); }
         catch (error) {
           if (isRegisterUnavailable(error)) return res.status(200).json({ ok: false, registerUnavailable: true, error: error.message });
@@ -456,6 +457,7 @@ export default async function handler(req, res) {
         }
       }
       if (action === "getQuote") {
+        res.setHeader("Cache-Control", "private, no-store");
         try { return res.status(200).json(await getSavedQuote(req.query.user, req.query.quoteId, req.query.revision)); }
         catch (error) {
           if (isRegisterUnavailable(error)) return res.status(200).json({ ok: false, registerUnavailable: true, error: error.message });

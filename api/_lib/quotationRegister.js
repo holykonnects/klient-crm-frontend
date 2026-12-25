@@ -45,7 +45,8 @@ function encodePayload(payload) {
 function decodePayload(value) {
   const text = String(value || "");
   if (text.startsWith("gz:")) return JSON.parse(gunzipSync(Buffer.from(text.slice(3), "base64")).toString("utf8"));
-  return JSON.parse(text || "{}");
+  if (!text.trim()) throw Object.assign(new Error("This revision has no saved quotation details."), { status: 422 });
+  return JSON.parse(text);
 }
 
 async function loginRows() {
@@ -134,8 +135,36 @@ async function visibleRows(user) {
   };
 }
 
+// Index reads deliberately omit the potentially large compressed payload column.
+// A revision is decoded only when it is selected, using its original sheet row.
+export function quotationRegisterIndex(left = [], right = []) {
+  const headers = [...(left[0] || []), "Payload", ...(right[0] || [])];
+  if (headers.join("|") !== HEADERS.join("|")) throw new Error("Quotation Register headers do not match the expected layout.");
+  return left.slice(1).map((values, index) => ({
+    ...Object.fromEntries(headers.map((header, col) => [
+      header, col < 9 ? values[col] ?? "" : col === 9 ? "" : right[index + 1]?.[col - 10] ?? "",
+    ])),
+    __sheetRow: index + 2,
+  }));
+}
+
+async function visibleIndex(user) {
+  const identity = await identityFor(user);
+  const register = await ensureRegister();
+  const title = "'" + register.sheetName.replace(/'/g, "''") + "'";
+  const params = new URLSearchParams();
+  params.append("ranges", title + "!A:I");
+  params.append("ranges", title + "!K:Q");
+  const result = await googleFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${register.spreadsheetId}/values:batchGet?${params}`, {}, register.auth
+  );
+  const [left, right] = result.valueRanges || [];
+  const rows = quotationRegisterIndex(left?.values, right?.values);
+  return { ...register, rows: identity.admin ? rows : rows.filter(row => normalized(row.Owner) === normalized(identity.username)) };
+}
+
 export async function listSavedQuotes(user) {
-  const { rows } = await visibleRows(user);
+  const { rows } = await visibleIndex(user);
   const latest = new Map();
   [...rows].reverse().forEach((row) => {
     const id = clean(row["Quote ID"]);
@@ -145,7 +174,7 @@ export async function listSavedQuotes(user) {
 }
 
 export async function getSavedQuote(user, quoteId, requestedRevision) {
-  const { rows } = await visibleRows(user);
+  const { rows, spreadsheetId, sheetName, auth } = await visibleIndex(user);
   const matches = rows.filter((row) => clean(row["Quote ID"]) === clean(quoteId));
   const revision = Number(requestedRevision) || 0;
   const row = revision ? matches.find((entry) => Number(entry.Revision) === revision) : matches.at(-1);
@@ -154,7 +183,13 @@ export async function getSavedQuote(user, quoteId, requestedRevision) {
     error.status = 404;
     throw error;
   }
-  return { ok: true, quote: { ...summary(row), payload: decodePayload(row.Payload) } };
+  // Verify the row still belongs to the intended revision before returning the payload.
+  const values = await getValues(spreadsheetId, sheetName, `A${row.__sheetRow}:J${row.__sheetRow}`, auth);
+  const selected = values[0] || [];
+  if (clean(selected[0]) !== clean(row["Quote ID"]) || Number(selected[1]) !== Number(row.Revision) || normalized(selected[8]) !== normalized(row.Owner)) {
+    throw Object.assign(new Error("The quotation register changed. Refresh saved quotes and try again."), { status: 409 });
+  }
+  return { ok: true, quote: { ...summary(row), payload: decodePayload(selected[9]) } };
 }
 
 export async function saveQuoteRevision(user, submitted = {}, engineVersion = "quotation-v1") {

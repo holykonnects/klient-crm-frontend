@@ -142,7 +142,7 @@ test('no-photo item uses one combined detail row, not an empty photo area',()=>{
  assert.equal(plan.imageRowIndices[1],1);
 });
 
-test('every printed text block uses the same scaled Montserrat point size and grows only as needed', async()=>{
+test('all prose uses the same scaled Montserrat point size; only narrow headings and atomic numbers fit', async()=>{
  const columns=[44,180,256,500,60,60,100,110];
  const calls=[];
  const read=async(url,options)=>{
@@ -162,7 +162,10 @@ test('every printed text block uses the same scaled Montserrat point size and gr
  const font=templatePrintTextSize(columns,'portrait');
  const formatted=ops.filter(op=>op.repeatCell?.cell.userEnteredFormat?.textFormat?.fontSize || op.updateCells?.rows?.[0]?.values?.[0]?.userEnteredFormat?.textFormat?.fontSize);
  assert.ok(formatted.length>=2);
- assert.ok(formatted.every(op=>(op.repeatCell?.cell.userEnteredFormat.textFormat?.fontSize ?? op.updateCells.rows[0].values[0].userEnteredFormat.textFormat.fontSize)===font));
+ const fitted = formatted.filter(op=>op.repeatCell?.fields==='userEnteredFormat.wrapStrategy,userEnteredFormat.textFormat.fontSize');
+ assert.ok(fitted.some(op=>op.repeatCell.cell.userEnteredFormat.textFormat.fontSize<font));
+ assert.ok(fitted.every(op=>op.repeatCell.cell.userEnteredFormat.textFormat.fontSize<=font));
+ assert.ok(formatted.filter(op=>!fitted.includes(op)).every(op=>(op.repeatCell?.cell.userEnteredFormat.textFormat?.fontSize ?? op.updateCells.rows[0].values[0].userEnteredFormat.textFormat.fontSize)===font));
  const uniform=ops.find(op=>op.repeatCell?.range.startRowIndex===2&&op.repeatCell.range.endRowIndex===101);
  assert.equal(uniform.repeatCell.cell.userEnteredFormat.textFormat.fontFamily,'Montserrat');
  assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
@@ -172,4 +175,38 @@ test('every printed text block uses the same scaled Montserrat point size and gr
  assert.ok(heightFor(100)>24); // merged signoff expands only if required
  assert.ok(!heightFor(2)); // letterhead unchanged
  assert.equal(templateTextRowHeight([{value:'short',width:400}],font,100),100);
+});
+
+test('Grand Total spans empty label cells; large Indian currency and Quantity fit whole without splitting or changing totals', async () => {
+ const columns=[55,118,300,398,82,81,109,132];
+ const calls=[];
+ const read=async (url,options)=>{
+  if(options?.body) calls.push(JSON.parse(options.body));
+  if(url.includes('columnMetadata')) return {sheets:[{properties:{sheetId:7,title:'New Template'},merges:[
+    {sheetId:7,startRowIndex:78,endRowIndex:79,startColumnIndex:6,endColumnIndex:11},
+    {sheetId:7,startRowIndex:70,endRowIndex:71,startColumnIndex:4,endColumnIndex:11},
+   ],data:[{startRow:17,startColumn:4,columnMetadata:columns.map(pixelSize=>({pixelSize}))}]}]};
+  if(url.includes('/values/')) return {values:[]};
+  return {};
+ };
+ const payload={meta:{layout:'portrait'},pricing:{equipmentGstPct:18,freightAmount:'Extra: 2,500'},items:[
+   {itemCode:'A',qty:1,rate:2500000,description:'Specification with < and > dimensions'},
+   {itemCode:'B',qty:1,rate:28000000,description:'A very long line. '+('Tall letters and bold material requirements. '.repeat(160))+'LAST LINE MUST PRINT'},
+ ]};
+ await populateNewTemplate('qa',{},payload,[],read);
+ const ops=calls.flatMap(call=>call.requests||[]);
+ assert.ok(ops.some(op=>op.unmergeCells?.range.startRowIndex===78));
+ assert.ok(ops.some(op=>op.mergeCells?.range.startRowIndex===78&&op.mergeCells.range.startColumnIndex===4&&op.mergeCells.range.endColumnIndex===11));
+ assert.ok(!ops.some(op=>op.mergeCells?.range.startRowIndex===70&&op.mergeCells.range.startColumnIndex===4));
+ const narrow=ops.filter(op=>op.repeatCell?.fields==='userEnteredFormat.wrapStrategy,userEnteredFormat.textFormat.fontSize');
+ const qtyHeading=narrow.find(op=>op.repeatCell.range.startRowIndex===16&&op.repeatCell.range.startColumnIndex===9);
+ assert.ok(qtyHeading.repeatCell.cell.userEnteredFormat.textFormat.fontSize<=templatePrintTextSize(columns,'portrait'));
+ const grand=narrow.find(op=>op.repeatCell.range.startRowIndex===78&&op.repeatCell.range.startColumnIndex===11);
+ assert.equal(grand.repeatCell.cell.userEnteredFormat.wrapStrategy,'CLIP');
+ assert.ok(narrow.every(op=>op.repeatCell.cell.userEnteredFormat.textFormat.fontSize >= Math.ceil(templatePrintTextSize(columns,'portrait')*7/9)));
+ const itemDetails=ops.filter(op=>op.updateCells?.range.startColumnIndex===6).map(op=>op.updateCells.rows[0].values[0].userEnteredValue.stringValue);
+ assert.equal(itemDetails.join(''),payload.items.map(item=>item.description).join(''));
+ const written=calls.find(call=>call.valueInputOption==='USER_ENTERED').data;
+ assert.equal(written.find(entry=>entry.range.endsWith('!L79')).values[0][0].slice(0,9),'=ROUNDUP(');
+ assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
 });

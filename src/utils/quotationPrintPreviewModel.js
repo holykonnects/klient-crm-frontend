@@ -5,12 +5,35 @@ import { quotationCommercialSummary, quotationPrintableCommercial } from './quot
 // New Template prints E:L. Only G and H are combined; all other proportions
 // follow the actual template. Fallback values are used before the metadata loads.
 export const QUOTATION_PRINT_FONT_PT = 9;
+export const QUOTATION_PRINT_MIN_ATOMIC_PT = 7;
 export const DEFAULT_PRINT_COLUMNS = [47, 100, 250, 332, 69, 67, 90, 112];
 export const PRINT_COLUMN_LABELS = ['S.No', 'Item', 'Item Image / Description', 'Unit', 'Quantity', 'Unit Price', 'Total Amount'];
 export const DEFAULT_PRINT_COMPANY_LINES = [
   'DESAN INTERNATIONAL', 'F3 First Floor Manish Chambers', 'LSC Pkt-B',
   'Mayur Vihar- II, Delhi-110091', 'GSTIN: 07AENPB8424N1Z4', 'Email ID: nisha@ridosports.com',
 ];
+
+// Conservative Montserrat glyph advances, in em. A fixed-column numeric field
+// is one token, not prose: fit it as a unit instead of splitting digits.
+function printGlyphWidth(character) {
+  if (/\s/u.test(character)) return .30;
+  // Actual Montserrat bold digit advances (Fontsource units/em), plus a
+  // safety margin in printFitFontSize. Rupee glyph/fallback retains reserve.
+  if (/[0-9]/u.test(character)) return [.679,.392,.590,.592,.689,.595,.637,.620,.660,.637][Number(character)];
+  if (character === '₹') return .64;
+  if (/[.,:;]/u.test(character)) return .28;
+  if (/[iIl|!']/u.test(character)) return .37;
+  if (/[MW@%&]/u.test(character)) return .95;
+  if (/[A-Z]/u.test(character)) return .75;
+  if (/[a-z]/u.test(character)) return .62;
+  return .83;
+}
+export const printTextWidth = text => Array.from(String(text ?? '')).reduce((width, char) => width + printGlyphWidth(char), 0);
+export function printFitFontSize(text, availableWidth, fontPx, { words = false, padding = 8 } = {}) {
+  const em = words ? Math.max(0, ...String(text ?? '').split(/\s+/).map(printTextWidth)) : printTextWidth(text);
+  if (!em || !Number.isFinite(availableWidth) || availableWidth <= padding) return fontPx;
+  return Math.min(fontPx, Math.max(1, (availableWidth - padding) / (em * 1.06)));
+}
 
 export const quotePaperWidth = layout => layout === 'landscape' ? 1123 : 794;
 export function printColumnPercentages(columnWidths = []) {

@@ -9,7 +9,7 @@ import { QUOTATION_CURRENCY_FORMAT } from "./quotationCurrency.js";
 import { downloadQuotationImage, quotationImageReference } from "./quotationImages.js";
 import { quotationChargeAmount, quotationCommercialLabel, quotationCommercialSummary, quotationPrintableCommercial } from "../../src/utils/quotationCommercials.js";
 import { quotationOutputRows } from "../../src/utils/quotationOutput.js";
-import { QUOTATION_PRINT_FONT_PT, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COLUMNS, printPreviewModel, printMoney } from "../../src/utils/quotationPrintPreviewModel.js";
+import { QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COLUMNS, printPreviewModel, printMoney, printTextWidth, printFitFontSize } from "../../src/utils/quotationPrintPreviewModel.js";
 import { quotationGeneratedByEmail } from "../../src/utils/quotationAuthor.js";
 import { quotationSignoffText } from "./quotationSignoff.js";
 import { createQuotationExportReceipt, readQuotationExportReceipt } from "./quotationExportReceipt.js";
@@ -293,8 +293,12 @@ function templateCommercials(items, pricing, field) {
   return quotationPrintableCommercial(summary, quotationCommercialLabel(field === 'freight' ? 'Freight' : 'Installation', summary), globalValue);
 }
 function templateRichCell(html, fallback) {
-  const source = clean(html) || clean(fallback).replace(/\n/g, "<br>");
-  const tokens = source.match(/<[^>]+>|[^<]+/g) || [];
+  const source = clean(html);
+  if (!source) {
+    const text = clean(fallback);
+    return { userEnteredValue: { stringValue: text }, textFormatRuns: text ? [{ startIndex: 0, format: { bold: false, italic: false, underline: false } }] : [] };
+  }
+  const tokens = source.match(/<[A-Za-z/][^>]*>|[^<]+|</g) || [];
   const active = { bold: false, italic: false, underline: false };
   const runs = [];
   let text = "";
@@ -310,7 +314,7 @@ function templateRichCell(html, fallback) {
   };
   const newline = () => { if (text && !text.endsWith("\n")) append("\n"); };
   tokens.forEach((token) => {
-    if (!token.startsWith("<")) return append(token);
+    if (!/^<[A-Za-z/][^>]*>$/.test(token)) return append(token);
     const tag = token.toLowerCase().replace(/[<>]/g, "").trim().split(/\s+/)[0];
     if (["br", "br/", "/p", "/div", "/li"].includes(tag)) newline();
     else if (tag === "li") { newline(); append("- "); }
@@ -333,33 +337,41 @@ export function templatePrintTextSize(columnWidths = [], layout = "portrait") {
   return Math.max(QUOTATION_PRINT_FONT_PT, Math.round(QUOTATION_PRINT_FONT_PT / Math.min(1, available / originalWidth)));
 }
 function templateWrappedLines(text, columnWidth, fontSize) {
-  const capacity = Number.isFinite(columnWidth) && columnWidth > 12
-    ? Math.max(1, Math.floor((columnWidth - 12) / (fontSize * .87)))
-    : Math.max(1, Math.floor(34 * 9 / fontSize));
-  return String(text || "").split("\n").reduce((total, line) => {
+  // Google Sheets font sizes are points; row/column dimensions are CSS pixels.
+  // Keep a conservative reserve for bold runs, exact padding and PDF wrapping.
+  const available = Number.isFinite(columnWidth) && columnWidth > 12 ? columnWidth - 12 : 34 * 9 * .87;
+  const maxEm = Math.max(.5, available / (fontSize * 4 / 3 * 1.10));
+  return String(text || "").split("\n").reduce((total, paragraph) => {
     let lines = 1, used = 0;
-    for (const word of line.trim().split(/\s+/).filter(Boolean)) {
-      let length = Array.from(word).length;
-      if (used && used + 1 + length > capacity) { lines++; used = 0; }
-      if (used) used++;
-      while (length > capacity) { lines++; length -= capacity; }
+    for (const word of paragraph.trim().split(/\s+/).filter(Boolean)) {
+      let length = printTextWidth(word);
+      if (used && used + .33 + length > maxEm) { lines++; used = 0; }
+      if (used) used += .33;
+      // Long URLs / codes may have no safe wrapping point; account for them.
+      while (length > maxEm) { lines++; length -= maxEm; }
       used += length;
     }
     return total + lines;
   }, 0) || 1;
 }
+export function templateFitTextFont(text, width, fontSize, words = false) {
+  return Math.min(fontSize, Math.max(1, Math.floor(printFitFontSize(text, width, fontSize * 4 / 3, { words }) * 3 / 4 + 1e-6)));
+}
 // Preserve the existing row height unless the common font and wrapped content
 // require more room. Sheets cannot reliably autofit merged text cells.
 export function templateTextRowHeight(cells, fontSize, minimumHeight = 0) {
-  const lines = Math.max(1, ...cells.map(({ value, width }) => templateWrappedLines(value, width, fontSize)));
-  return Math.max(minimumHeight, Math.ceil(8 + lines * fontSize * 1.48));
+  const height = Math.max(fontSize * 1.75, ...cells.map(({ value, width, fittedFontSize }) => {
+    const size = fittedFontSize || fontSize;
+    return templateWrappedLines(value, width, size) * size * 1.75;
+  }));
+  return Math.max(minimumHeight, Math.ceil(14 + height));
 }
-function templateDescriptionLayout(item = {}, columnWidth, fontSize = 10, itemWidth, lineHeight = 1.7) {
-  const text = templateRichCell(item.descHtml, item.descOverride || item.description || item.desc).userEnteredValue.stringValue;
+function templateDescriptionLayout(item = {}, columnWidth, fontSize = 10, itemWidth, lineHeight = 1.7, exactText) {
+  const text = exactText ?? templateRichCell(item.descHtml, item.descOverride || item.description || item.desc).userEnteredValue.stringValue;
   const imageHeight = quotationImageReference(item.imageUrl) ? 160 : 60;
   const wrappedLines = templateWrappedLines(text, columnWidth, fontSize);
   const itemLines = templateWrappedLines(item.displayItem || item.libraryItem || item.itemCode || "", itemWidth, fontSize);
-  return { fontSize, height: Math.max(60, imageHeight, Math.ceil(24 + Math.max(wrappedLines, itemLines) * fontSize * lineHeight)), wrappedLines };
+  return { fontSize, height: Math.max(60, imageHeight, Math.ceil(24 + Math.max(wrappedLines, itemLines) * fontSize * Math.max(1.75, lineHeight))), wrappedLines };
 }
 function templateItemRowHeight(item = {}) {
   return templateDescriptionLayout(item).height;
@@ -394,7 +406,7 @@ export function templateContinuationRows(items, columnWidths, layout, imageDimen
     let first = true;
     do {
       const rowItem = first ? item : { displayItem: "Continued" };
-      const fits = end => templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: text.slice(start, end), desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.45).height <= Math.max(200, maxHeight - (first ? photoHeight : 0));
+      const fits = end => templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: text.slice(start, end), desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.75, text.slice(start, end)).height <= Math.max(200, maxHeight - (first ? photoHeight : 0));
       let end = text.length;
       if (end > start && !fits(end)) {
         let lo = start + 1, hi = end, best = start + 1;
@@ -416,7 +428,7 @@ export function templateContinuationRows(items, columnWidths, layout, imageDimen
       ];
       const part = text.slice(start, end);
       const descriptionCell = { userEnteredValue: { stringValue: part }, textFormatRuns: part ? runs : [] };
-      const rowLayout = templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: part, desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.45);
+      const rowLayout = templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: part, desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.75, part);
       rows.push({ item: rowItem, originalIndex:index, serial:index+1, kind: first ? "details" : "continuation", primary: first && !hasPhoto, continuation:!first, descriptionCell, layout:rowLayout });
       first = false;
       start = end;
@@ -440,7 +452,7 @@ async function copyNewTemplate(name) {
   throw new Error(`Editable New Template copy could not be created: ${errors.at(-1) || "Google Drive access failed"}`);
 }
 async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions = [], read = googleFetch) {
-  const geometryQuery = new URLSearchParams({ includeGridData: "true", fields: "sheets(properties(sheetId,title),merges,data(startRow,startColumn,columnMetadata(pixelSize),rowMetadata(pixelSize)))" });
+  const geometryQuery = new URLSearchParams({ includeGridData: "true", fields: "sheets(properties(sheetId,title),merges,data(startRow,startColumn,columnMetadata(pixelSize),rowMetadata(pixelSize),rowData(values(userEnteredValue))))" });
   ["E18:L18", "E3:L17", "E71:L110"].forEach(range => geometryQuery.append("ranges", templateRange(range)));
   const metadata = await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?${geometryQuery}`, {}, auth);
   const template = (metadata.sheets || []).find((entry) => entry.properties?.title === TEMPLATE_SHEET);
@@ -577,14 +589,57 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     { value: label, width: width(0,2) }, { value, width: width(2,8) },
   ]));
   resizeTextRow(16, [{ value: safeFileName(meta.quotationTitle || meta.quotationNo || meta.clientName), width: width(0,8) }]);
+  // Fit short headings by complete words (never break "Quantity" mid-word),
+  // and currency/quantity by the whole value. Only narrow cells that cannot
+  // hold the common font are adjusted; all prose retains the common font.
+  const fittedCell = (row, column, value, columnWidth, words = false, span = 1, rowSpan = 1) => {
+    const fitted = templateFitTextFont(value, columnWidth, bodyFontSize, words);
+    const minimum = Math.min(bodyFontSize, Math.ceil(bodyFontSize * QUOTATION_PRINT_MIN_ATOMIC_PT / QUOTATION_PRINT_FONT_PT));
+    const size = Math.max(minimum, fitted);
+    // Keep a readable floor; if an exceptionally large token cannot fit at
+    // that size, wrap and reserve its full height rather than clipping it.
+    requests.push({ repeatCell: {
+      range: { sheetId: sheet.sheetId, startRowIndex: row - 1, endRowIndex: row - 1 + rowSpan, startColumnIndex: column, endColumnIndex: column + span },
+      cell: { userEnteredFormat: { wrapStrategy: words || fitted < minimum ? "WRAP" : "CLIP", textFormat: { fontSize: size } } },
+      fields: "userEnteredFormat.wrapStrategy,userEnteredFormat.textFormat.fontSize",
+    } });
+    return { value, width: columnWidth, fittedFontSize: size };
+  };
   const mergedHeaderWidths = [columnWidths[0], columnWidths[1], width(2,4), ...columnWidths.slice(4)];
-  resizeTextRow(17, PRINT_COLUMN_LABELS.map((value, index) => ({ value, width: mergedHeaderWidths[index] })));
+  const headerColumns = [4,5,6,8,9,10,11];
+  resizeTextRow(17, PRINT_COLUMN_LABELS.map((value, index) => fittedCell(17, headerColumns[index], value, mergedHeaderWidths[index], true, index === 2 ? 2 : 1)));
   const summary = printPreviewModel({ rows: items, pricing: { ...pricing, certificationAmount: 0 } }).summary;
-  summary.forEach((entry, index) => resizeTextRow(71 + index, [
-    { value: entry.label, width: width(0, entry.pct == null ? 7 : 6) },
-    ...(entry.pct == null ? [] : [{ value: entry.pct, width: columnWidths[6] }]),
-    { value: typeof entry.value === "number" ? printMoney(entry.value) : entry.value, width: columnWidths[7] },
-  ]));
+  summary.forEach((entry, index) => {
+    const originalRow = 71 + index, row = shifted(originalRow);
+    // The legacy Grand Total row can be unmerged even though its unused cells
+    // visually form one label block. WRAP then confines the label to E alone.
+    // Keep the same total/percentage columns, but join their unused label cells.
+    const labelEnd = entry.pct == null ? 11 : 10;
+    const intersecting = (template.merges || []).filter(r => r.startRowIndex < originalRow && r.endRowIndex > originalRow - 1 &&
+      r.startColumnIndex < labelEnd && r.endColumnIndex > 4);
+    const merges = intersecting.filter(r => r.startRowIndex === originalRow - 1 && r.endRowIndex === originalRow &&
+      r.startColumnIndex >= 4 && r.endColumnIndex <= labelEnd);
+    if (merges.length !== intersecting.length) throw new Error("The quotation total-label layout has changed. Review the template before exporting.");
+    const summaryGrid = grids.find(grid => grid.startRow === 70 && grid.startColumn === 4);
+    const labelCells = summaryGrid?.rowData?.[originalRow - 71]?.values || [];
+    const occupied = labelCells.slice(1, labelEnd - 4).some(cell => {
+      const value = cell?.userEnteredValue;
+      return value && Object.values(value).some(v => v !== "");
+    });
+    if (occupied) throw new Error("The quotation summary label has additional populated cells. No cells were merged.");
+    const exact = merges.some(r => r.startColumnIndex === 4 && r.endColumnIndex === labelEnd);
+    if (!exact) {
+      merges.forEach(r => requests.push({ unmergeCells: { range: { ...r, sheetId: sheet.sheetId, startRowIndex: row-1, endRowIndex: row } } }));
+      requests.push({ mergeCells: { range: { sheetId: sheet.sheetId, startRowIndex: row-1, endRowIndex: row,
+        startColumnIndex: 4, endColumnIndex: labelEnd }, mergeType: "MERGE_ALL" } });
+    }
+    const value = typeof entry.value === "number" ? printMoney(entry.value) : entry.value;
+    resizeTextRow(originalRow, [
+      { value: entry.label, width: width(0, labelEnd - 4) },
+      ...(entry.pct == null ? [] : [fittedCell(row, 10, entry.pct, columnWidths[6])]),
+      typeof entry.value === "number" ? fittedCell(row, 11, value, columnWidths[7]) : { value, width: columnWidths[7] },
+    ]);
+  });
   const merge = (startRowIndex, endRowIndex, startColumnIndex, endColumnIndex) => ({
     mergeCells: { range: { sheetId: sheet.sheetId, startRowIndex, endRowIndex, startColumnIndex, endColumnIndex }, mergeType: "MERGE_ALL" }
   });
@@ -598,8 +653,8 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     const rowIndex = shifted(72 + index) - 1;
     requests.push({ repeatCell: {
       range: { sheetId: sheet.sheetId, startRowIndex: rowIndex, endRowIndex: rowIndex + 1, startColumnIndex: 4, endColumnIndex: 12 },
-      cell: { userEnteredFormat: { wrapStrategy: "WRAP", verticalAlignment: "MIDDLE" } },
-      fields: "userEnteredFormat.wrapStrategy,userEnteredFormat.verticalAlignment",
+      cell: { userEnteredFormat: { verticalAlignment: "MIDDLE" } },
+      fields: "userEnteredFormat.verticalAlignment",
     } });
 
   });
@@ -637,6 +692,16 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
       } });
     }
     requests.push(merge(rowIndex,rowIndex+1,6,8));
+    const numericCells = [];
+    if (primary) {
+      const rate = number(item.rateOverride !== undefined && item.rateOverride !== "" ? item.rateOverride : item.rate);
+      numericCells.push(
+        fittedCell(rowIndex + 1, 4, String(printRows[index].serial), columnWidths[0], false, 1, kind === "photo" ? 2 : 1),
+        fittedCell(rowIndex + 1, 9, String(item.qty ?? ""), columnWidths[5], false, 1, kind === "photo" ? 2 : 1),
+        fittedCell(rowIndex + 1, 10, printMoney(rate), columnWidths[6], false, 1, kind === "photo" ? 2 : 1),
+        fittedCell(rowIndex + 1, 11, printMoney(number(item.qty) * rate), columnWidths[7], false, 1, kind === "photo" ? 2 : 1),
+      );
+    }
     // Sheets auto-fit is unreliable for merged text cells. The row plan uses
     // the combined column width, fixed legible font and conservative wrapping.
     requests.push({ updateDimensionProperties: {
@@ -644,9 +709,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
       properties: { pixelSize: primary && kind === "details" ? Math.max(rowLayout.height, templateTextRowHeight([
         { value: item.displayItem || item.libraryItem || item.itemCode, width: columnWidths[1] },
         { value: item.unit, width: columnWidths[4] },
-        { value: String(item.qty ?? ""), width: columnWidths[5] },
-        { value: printMoney(item.rateOverride !== undefined && item.rateOverride !== "" ? item.rateOverride : item.rate), width: columnWidths[6] },
-        { value: printMoney(number(item.qty) * number(item.rateOverride !== undefined && item.rateOverride !== "" ? item.rateOverride : item.rate)), width: columnWidths[7] },
+        ...numericCells,
       ], bodyFontSize)) : rowLayout.height }, fields: "pixelSize",
     } });
   });

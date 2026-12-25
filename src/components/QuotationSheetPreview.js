@@ -10,6 +10,7 @@ import QuotationRichTextEditor from './QuotationRichTextEditor';
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { isExportableQuotationRow } from './athleticRateLibrary';
 import { quotationGeneratedByEmail, quotationContactLine } from '../utils/quotationAuthor';
+import { formatQuotationQuantity } from '../utils/quotationQuantity';
 import { printColumnPercentages, printPreviewModel, printMoney, printTitle, printFitFontSize, quotePaperWidth, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT } from '../utils/quotationPrintPreviewModel';
 import './quotation-print-preview.css';
 
@@ -175,7 +176,7 @@ function PrintItems({ items, fit }) {
           <td rowSpan={span} className="quote-print-item-name">{item.itemLabel}</td>
           {photo ? <PrintPhoto key={item.previewImage} src={item.previewImage} label={item.itemLabel} /> : details}
           <td rowSpan={span} className="quote-print-item-unit">{item.unit || ''}</td>
-          <td rowSpan={span} className="quote-print-item-qty quote-print-atomic" style={fit(item.qty, 4)}>{item.qty}</td>
+          <td rowSpan={span} className="quote-print-item-qty quote-print-atomic" style={fit(formatQuotationQuantity(item.qty), 4)}>{formatQuotationQuantity(item.qty)}</td>
           <td rowSpan={span} className="quote-print-item-money quote-print-atomic" style={fit(printMoney(item.rate), 5)}>{printMoney(item.rate)}</td>
           <td rowSpan={span} className="quote-print-item-money quote-print-atomic" style={fit(printMoney(item.amount), 6)}>{printMoney(item.amount)}</td>
         </tr>

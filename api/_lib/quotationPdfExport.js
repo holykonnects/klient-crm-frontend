@@ -6,6 +6,7 @@ import {
 } from "./googleSheets.js";
 import { createSignedToken } from "./sessionAuth.js";
 import { QUOTATION_CURRENCY_FORMAT } from "./quotationCurrency.js";
+import { formatQuotationQuantity, QUOTATION_QUANTITY_FORMAT } from "../../src/utils/quotationQuantity.js";
 import { downloadQuotationImage, quotationImageReference } from "./quotationImages.js";
 import { quotationChargeAmount, quotationCommercialLabel, quotationCommercialSummary, quotationPrintableCommercial } from "../../src/utils/quotationCommercials.js";
 import { quotationOutputRows } from "../../src/utils/quotationOutput.js";
@@ -140,7 +141,7 @@ export async function buildQuotationPdf(payload = {}) {
     doc.font("Helvetica").fontSize(7.2);
     const height = Math.max(58, Math.min(118, doc.heightOfString(description || "-", { width: 228 }) + 12));
     if (y + height > 545) pageHeader(true);
-    const values = [item.serial, [item.section, item.displayItem || item.libraryItem || item.itemCode, item.category, item.subCategory].filter(Boolean).join("\n"), "", description, item.unit, qty, money(rate), money(amount)];
+    const values = [item.serial, [item.section, item.displayItem || item.libraryItem || item.itemCode, item.category, item.subCategory].filter(Boolean).join("\n"), "", description, item.unit, formatQuotationQuantity(qty), money(rate), money(amount)];
     let x = left;
     columns.forEach(([, width], index) => {
       cell(values[index], x, y, width, height, { align: index === 0 || index >= 4 ? "center" : "left", bold: index === 7 });
@@ -667,6 +668,11 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
       fields: "userEnteredFormat.numberFormat",
     } });
   });
+  requests.push({ repeatCell: {
+    range: { sheetId: sheet.sheetId, startRowIndex: ITEMS_START_ROW - 1, endRowIndex: itemEndRow, startColumnIndex: 9, endColumnIndex: 10 },
+    cell: { userEnteredFormat: { numberFormat: { type: "NUMBER", pattern: QUOTATION_QUANTITY_FORMAT } } },
+    fields: "userEnteredFormat.numberFormat",
+  } });
   printRows.forEach(({ descriptionCell, layout: rowLayout, kind, item, primary }, index) => {
     const rowIndex = ITEMS_START_ROW - 1 + index;
     const mergedRange = { sheetId: sheet.sheetId, startRowIndex: rowIndex, endRowIndex: rowIndex + 1, startColumnIndex: 6, endColumnIndex: 8 };
@@ -695,7 +701,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
       const rate = number(item.rateOverride !== undefined && item.rateOverride !== "" ? item.rateOverride : item.rate);
       numericCells.push(
         fittedCell(rowIndex + 1, 4, String(printRows[index].serial), columnWidths[0], false, 1, kind === "photo" ? 2 : 1),
-        fittedCell(rowIndex + 1, 9, String(item.qty ?? ""), columnWidths[5], false, 1, kind === "photo" ? 2 : 1),
+        fittedCell(rowIndex + 1, 9, formatQuotationQuantity(item.qty), columnWidths[5], false, 1, kind === "photo" ? 2 : 1),
         fittedCell(rowIndex + 1, 10, printMoney(rate), columnWidths[6], false, 1, kind === "photo" ? 2 : 1),
         fittedCell(rowIndex + 1, 11, printMoney(number(item.qty) * rate), columnWidths[7], false, 1, kind === "photo" ? 2 : 1),
       );

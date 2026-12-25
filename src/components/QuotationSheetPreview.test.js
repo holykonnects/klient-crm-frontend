@@ -36,3 +36,17 @@ test('preview uses the printed header, seven columns and merged photo above desc
   expect(attached).not.toContain('Email ID: customer@example.test');
   expect(render({leadAttached:true,leadId:'LEAD-1'})).toContain('Lead owner email unavailable');
 });
+
+test('quantity cells show the screenshot examples without long floating-point tails',()=>{
+  const rows=[
+    {category:'Track',subCategory:'Paving',itemCode:'BM',qty:6844*.05,rate:21500,itemType:'Non Equipment',desc:'Bituminous macadam'},
+    {category:'Track',subCategory:'Paving',itemCode:'BC',qty:6844*.025,rate:23200,itemType:'Non Equipment',desc:'Bituminous concrete'},
+  ];
+  const html=renderToStaticMarkup(<QuotationSheetPreview meta={{}} printTemplate={template} rows={rows} pricing={{}}/>);
+  expect(html).toMatch(/quote-print-item-qty[^>]*>342\.2<\/td>/);
+  expect(html).toMatch(/quote-print-item-qty[^>]*>171\.1<\/td>/);
+  expect(html).not.toContain('342.20000000000005');
+  expect(html).not.toContain('171.10000000000002');
+  expect(html).toContain('₹ 73,57,300');
+  expect(html).toContain('₹ 39,69,520');
+});

@@ -3,6 +3,7 @@ import { quotationCommercialSummary, quotationPrintableCommercial } from './quot
 
 // New Template prints E:L. Only G and H are combined; all other proportions
 // follow the actual template. Fallback values are used before the metadata loads.
+export const QUOTATION_PRINT_FONT_PT = 9;
 export const DEFAULT_PRINT_COLUMNS = [47, 100, 250, 332, 69, 67, 90, 112];
 export const PRINT_COLUMN_LABELS = ['S.No', 'Item', 'Item Image / Description', 'Unit', 'Quantity', 'Unit Price', 'Total Amount'];
 export const DEFAULT_PRINT_COMPANY_LINES = [

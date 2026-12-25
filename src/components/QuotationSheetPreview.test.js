@@ -10,6 +10,7 @@ test('preview uses the printed header, seven columns and merged photo above desc
   {category:'Flooring',subCategory:'Floor',itemCode:'NOIMAGE',qty:2,rate:100,desc:'No image required'}]}
   pricing={{equipmentGstPct:18}} terms={['Payment before delivery']} />);
  expect(html).toContain('/assets/quotation-letterhead.webp');
+ expect(html).toContain('--quote-print-font-size:12px');
  expect(html).toContain('/assets/quotation-footer.webp');
  expect(html).toContain('Item Image / Description');
  expect(html).not.toContain('Sub Category');

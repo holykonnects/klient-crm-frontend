@@ -10,7 +10,7 @@ import QuotationRichTextEditor from './QuotationRichTextEditor';
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { isExportableQuotationRow } from './athleticRateLibrary';
 import { quotationGeneratedByEmail } from '../utils/quotationAuthor';
-import { printColumnPercentages, printPreviewModel, printMoney, printTitle, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES } from '../utils/quotationPrintPreviewModel';
+import { printColumnPercentages, printPreviewModel, printMoney, printTitle, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT } from '../utils/quotationPrintPreviewModel';
 import './quotation-print-preview.css';
 
 function displayDate(value) {
@@ -245,7 +245,7 @@ export default function QuotationSheetPreview({
       {!template && !templateError && <Typography role="status" sx={{ fontSize: '0.72rem', color: '#64748b' }}>Loading original template details…</Typography>}
       {templateError && <Typography role="status" sx={{ fontSize: '0.72rem', color: '#92400e' }}>Template details unavailable; sign in again to see the complete footer.</Typography>}
     </Box>}
-    <div className={`quote-print-paper ${meta.layout === 'landscape' ? 'quote-print-landscape' : ''}`} aria-label="Quotation print layout preview">
+    <div className={`quote-print-paper ${meta.layout === 'landscape' ? 'quote-print-landscape' : ''}`} style={{ "--quote-print-font-size": `${QUOTATION_PRINT_FONT_PT * 4 / 3}px` }} aria-label="Quotation print layout preview">
       <table className="quote-print-table" aria-label="Printable quotation">
         <colgroup>{widths.map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
         <tbody>

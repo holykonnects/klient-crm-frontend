@@ -66,3 +66,73 @@ test('natural football items follow source BOQ sequence while optional variants 
   assert.equal(sorted[1], track);
   assert.equal(original[0].Item, 'Goal Post');
 });
+
+
+test('conflicting linked defaults retain every row and its actual description, never price the wrong item', () => {
+  const base = footballCatalogueRates(catalog).find(row => row.Item === 'Turf');
+  const rows = mergeFootballCatalogueRates([
+    {...base, __rowNumber:55, 'Include Default':'Yes', Unit:'SQM', 'Qty Driver':'AREA', Rate:190, Description:'Turf description'},
+    {...base, __rowNumber:56, 'Include Default':'Yes', Item:'Water Tank', Unit:'Job', 'Qty Driver':'AREA', Description:'Tank description'},
+  ], catalog);
+  const generated = buildAthleticDefaultRows(rows, cfg, { footballArea:6500 }, catalog);
+  assert.equal(generated.length, 2);
+  assert.equal(new Set(generated.map(row=>row.libraryKey)).size,2);
+  assert.equal(generated.find(row=>row.libraryItem==='Water Tank').desc,'Tank description');
+  assert.ok(generated.every(row=>row.rate===''));
+  assert.ok(footballRateIssues(generated).some(issue=>issue.includes('Water Tank: linked')));
+});
+
+test('football volume requires confirmation of suspicious 1m factor, and job area is not a valid automatic count', () => {
+  const volume={footballCatalogueItem:true,libraryItem:'PCC',unit:'CUM',qtyDriver:'AREA_X_FACTOR',factor:1,qty:6500,rate:8300};
+  assert.match(footballRateIssues([volume])[0],/1 metre/);
+  assert.deepEqual(footballRateIssues([{...volume,factor:.15,qty:975}]),[]);
+  assert.deepEqual(footballRateIssues([{...volume,qty:22,qtyEdited:true}]),[]);
+  assert.match(footballRateIssues([{...volume,unit:'Job',qtyDriver:'AREA'}])[0],/fixed quantity/);
+});
+
+test('football geometry calculates independent surveyed and rectangular quantities and pricing', async () => {
+  const {footballGeometry,reconcileFootballRows} = await import('../src/components/athleticRateLibrary.js');
+  const {printPreviewModel} = await import('../src/utils/quotationPrintPreviewModel.js');
+  const geom=footballGeometry({footballLength:100,footballBreadth:65});
+  assert.deepEqual(geom,{area:6500,perimeter:330});
+  assert.deepEqual(footballGeometry({footballLength:100,footballBreadth:65,footballArea:6561,footballPerimeter:345}),{area:6561,perimeter:345});
+  assert.deepEqual(footballGeometry({footballLength:100}),{area:0,perimeter:0});
+  const row=(item,unit,driver,factor,rate)=>({'Include Default':'Yes',Scope:'Football Field',System:'ALL',Item:item,Unit:unit,'Qty Driver':driver,'Thickness/Factor':factor,Rate:rate});
+  const track={source:'rate-library',scope:'Surface',libraryKey:'historic',qty:2350,rate:3600,desc:'Saved track'};
+  const generated=buildAthleticDefaultRows([row('Subgrade','SQM','AREA',1,180),row('PCC','CUM','AREA_X_FACTOR',.15,8300),row('Pipe','RMT','AREA_X_FACTOR',.2,420),row('Edge','RMT','PERIMETER',1,100)],cfg,{area:2350,perimeter:400,footballArea:geom.area,footballPerimeter:geom.perimeter});
+  assert.deepEqual(generated.map(r=>r.qty),[6500,975,1300,330]);
+  assert.deepEqual(reconcileFootballRows([track],generated,[],{}),[track,...generated]);
+  assert.deepEqual(reconcileFootballRows([track,...generated],[],[],{}),[track]);
+  const preview=printPreviewModel({quoteType:'athletic',rows:generated,pricing:{equipmentGstPct:18,nonEquipmentGstPct:18,freightInstallGstPct:18}});
+  assert.deepEqual(preview.items.map(r=>r.amount),[1170000,8092500,546000,33000]);
+  assert.equal(preview.grand,11612970);
+});
+
+
+test('1 and fractional percentage points are not misread as 100% or 50%, historical fractions migrate without repricing', async () => {
+  const {quotationPercent,quotationPercentFields}=await import('../src/utils/quotationPercent.js');
+  const {printPreviewModel}=await import('../src/utils/quotationPrintPreviewModel.js');
+  assert.equal(quotationPercent(1,'points'),.01);
+  assert.equal(quotationPercent(.5,'points'),.005);
+  assert.deepEqual(quotationPercentFields({gstPct:.18,discountPct:.01},['gstPct','discountPct']),{gstPct:18,discountPct:1,percentUnit:'points'});
+  const rows=[{qty:100,rate:100,unit:'SQM',itemType:'Equipment'}];
+  const pricing={percentUnit:'points',equipmentDiscountPct:1,equipmentGstPct:18,freightInstallGstPct:18,freightAmount:1000};
+  const result=printPreviewModel({rows,pricing});
+  assert.equal(result.grand,12862); // 9,900 + 1,782 GST + 1,000 freight + 180 GST
+  assert.equal(result.summary.find(row=>row.label==='Equipment Discount %').value,100);
+  assert.equal(result.summary.find(row=>row.label==='Equipment Discount %').pct,'1%');
+});
+
+
+test('placeholder football layer thickness remains unpriced until explicitly entered, then follows field area', async () => {
+  const {updateFootballLayerDepth,footballLayerDepthInput}=await import('../src/components/athleticRateLibrary.js');
+  const library=[{'Include Default':'Yes',Scope:'Football Field',Item:'PCC',Unit:'CUM','Qty Driver':'AREA_X_FACTOR','Thickness/Factor':1,Rate:8300}];
+  const context={footballArea:6500,area:2350};
+  const [blank]=buildAthleticDefaultRows(library,cfg,context);
+  assert.equal(blank.qty,0);assert.equal(blank.factor,'');assert.equal(blank.libraryFactor,1);assert.equal(footballLayerDepthInput(blank),'');
+  const filled=updateFootballLayerDepth(blank,150,context);
+  assert.equal(filled.qty,975);assert.equal(footballLayerDepthInput(filled),150);
+  const larger={footballArea:8000,area:2350};
+  assert.equal(reconcileAthleticRows([filled],buildAthleticDefaultRows(library,cfg,larger),[],larger)[0].qty,1200);
+  assert.equal(updateFootballLayerDepth(filled,'',context).qty,0);
+});

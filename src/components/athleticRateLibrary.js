@@ -67,6 +67,20 @@ const volumeUnit = value => {
   return unit;
 };
 
+export function isFootballLayerRow(row = {}) {
+  return isFootballFieldScope(row.scope || row.Scope) && volumeUnit(row.unit || row.Unit) === 'CUM'
+    && (row.qtyDriver === 'AREA_X_FACTOR' || row.libraryQtyDriver === 'AREA_X_FACTOR' || row['Qty Driver'] === 'AREA_X_FACTOR');
+}
+
+export function footballLayerDepthInput(row = {}) {
+  return row.qtyEdited || row.qtyDriver !== 'AREA_X_FACTOR' || !(Number(row.factor) > 0) ? '' : Number((Number(row.factor) * 1000).toFixed(6));
+}
+
+export function updateFootballLayerDepth(row, millimetres, context) {
+  const depth = Number(millimetres);
+  return updateAthleticCalculation(row, 'AREA_X_FACTOR', clean(millimetres) !== '' && Number.isFinite(depth) && depth > 0 ? depth / 1000 : '', athleticRowContext(row, context));
+}
+
 export function athleticUnitDepth(row) {
   const depth = volumeUnit(row.unit) === 'CUM' && row.qtyDriver === 'AREA_X_FACTOR'
     ? Number(row.factor) : Number(row.volumeDepthMetres)
@@ -113,7 +127,36 @@ export function athleticDrainPerimeter(config = {}, presets = []) {
 
 export const isFootballFieldScope = scope => normalized(scope) === 'footballfield';
 
+// Football geometry is independent of the track surface and drain perimeter.
+export function footballGeometry(config = {}) {
+  const length = numberValue(config.footballLength), breadth = numberValue(config.footballBreadth);
+  const rectangular = length > 0 && breadth > 0;
+  return {
+    area: clean(config.footballArea) !== '' ? numberValue(config.footballArea) : rectangular ? length * breadth : 0,
+    perimeter: clean(config.footballPerimeter) !== '' ? numberValue(config.footballPerimeter) : rectangular ? 2 * (length + breadth) : 0,
+  };
+}
+
+// A saved quote is frozen until the user explicitly requests a scope refresh.
+// Reconcile only football rows, never silently reprice its track or manual lines.
+export function reconcileFootballRows(existingRows, generatedRows, excludedKeys, context) {
+  const isManagedFootball = row => row.source === 'rate-library' && isFootballFieldScope(row.scope);
+  const generated = generatedRows.filter(isManagedFootball);
+  const refreshed = reconcileAthleticRows(existingRows.filter(isManagedFootball), generated, excludedKeys, context);
+  const byKey = new Map(refreshed.map(row => [row.libraryKey, row]));
+  const retained = existingRows.flatMap(row => {
+    if (!isManagedFootball(row)) return [row];
+    const next = byKey.get(row.libraryKey);
+    if (!next) return [];
+    byKey.delete(row.libraryKey);
+    return [next];
+  });
+  return [...retained, ...byKey.values()];
+}
+
+
 export function athleticRateKey(row, index = 0) {
+  if (row.__catalogMissing && row.__rowNumber) return `football-conflict:${row.__rowNumber}`;
   if (row.__catalogKey || footballCatalogueKey(row)) return row.__catalogKey || footballCatalogueKey(row);
   return `rate-library:${numberValue(row.__rowNumber) || index + 2}:${normalized(pick(row, ['Item']))}`;
 }
@@ -149,18 +192,21 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
   const imageOptions = quotationCatalogOptions(catalog);
   return rateLibrary.flatMap((libraryRow, index) => {
     if (!athleticRateApplies(libraryRow, config, index)) return [];
-    if (libraryRow.__catalogKey) {
+    if (libraryRow.__catalogKey && !libraryRow.__catalogMissing) {
       if (seenFootball.has(libraryRow.__catalogKey)) return [];
       seenFootball.add(libraryRow.__catalogKey);
     }
     const category = clean(pick(libraryRow, ['Category', 'Court']));
     const subCategory = clean(pick(libraryRow, ['Sub Category', 'SubCategory', 'Sub-Category']));
     const itemCode = clean(pick(libraryRow, ['Item Code', 'Equipment Item Code', 'Catalog Item']));
-    const catalogItem = (catalog.items?.[`${category}|||${subCategory}`] || []).find(item => item.code === itemCode);
+    const catalogItem = libraryRow.__catalogMissing ? undefined : (catalog.items?.[`${category}|||${subCategory}`] || []).find(item => item.code === itemCode);
     const libraryItem = clean(pick(libraryRow, ['Item'])) || `Athletic item ${index + 1}`;
     const driver = clean(pick(libraryRow, ['Qty Driver', 'Quantity Driver'])) || 'MANUAL';
     const factorValue = pick(libraryRow, ['Thickness/Factor', 'Factor']);
-    const factor = driver.toUpperCase() === 'MANUAL' && numberValue(factorValue) === 0 ? '' : numberValue(factorValue);
+    const libraryFactor = driver.toUpperCase() === 'MANUAL' && numberValue(factorValue) === 0 ? '' : numberValue(factorValue);
+    // One metre was a placeholder in the original football catalogue, not an
+    // approved layer depth. Never extend its price until the quote specifies it.
+    const factor = isFootballLayerRow(libraryRow) && Number(libraryFactor) === 1 ? '' : libraryFactor;
     const qty = athleticQuantity(driver, factor, athleticRowContext(libraryRow, context));
     const rowNumber = numberValue(libraryRow.__rowNumber) || index + 2;
     const row = {
@@ -173,7 +219,7 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
       qtyDriver: driver,
       factor,
       libraryQtyDriver: driver,
-      libraryFactor: factor,
+      libraryFactor,
       libraryUnit: clean(pick(libraryRow, ['Unit'])) || catalogItem?.unit || '',
       suggestedQty: qty,
       qty,
@@ -182,9 +228,9 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
       subCategory,
       itemCode,
       rate: libraryRow.__catalogKey && clean(libraryRow.Rate) === '' ? '' : numberValue(pick(libraryRow, ['Rate', 'Unit Price'])),
-      footballCatalogueItem: Boolean(libraryRow.__catalogKey),
+      footballCatalogueItem: isFootballFieldScope(pick(libraryRow, ['Scope'])),
       footballCatalogueMissing: Boolean(libraryRow.__catalogMissing),
-      footballRateMissing: Boolean(libraryRow.__catalogKey && clean(libraryRow.Rate) === ''),
+      footballRateMissing: Boolean(isFootballFieldScope(pick(libraryRow, ['Scope'])) && clean(pick(libraryRow, ['Rate', 'Unit Price'])) === ''),
       rateOverride: '',
       unit: clean(pick(libraryRow, ['Unit'])) || catalogItem?.unit || '',
       desc: clean(pick(libraryRow, ['Description'])) || catalogItem?.desc || libraryItem,
@@ -195,7 +241,7 @@ export function buildAthleticDefaultRows(rateLibrary = [], config = {}, context 
       freight: clean(pick(libraryRow, ['Freight'])),
       installation: clean(pick(libraryRow, ['Installation'])),
     };
-    return [autoQuotationImage(row, imageOptions, { athletic: true })];
+    return [libraryRow.__catalogMissing ? row : autoQuotationImage(row, imageOptions, { athletic: true })];
   });
 }
 
@@ -241,7 +287,7 @@ export function reconcileAthleticRows(existingRows = [], generatedRows = [], exc
       return [updated];
     }
     return [row.calculationEdited && !row.qtyEdited
-      ? { ...row, qty: athleticQuantity(row.qtyDriver, row.factor, context) }
+      ? { ...row, qty: athleticQuantity(row.qtyDriver, row.factor, athleticRowContext(row, context)) }
       : row];
   });
   return [...preserved, ...defaults.filter(row => defaultsByKey.has(row.libraryKey))];

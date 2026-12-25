@@ -51,7 +51,7 @@ import { mergeFootballCatalogueRates, footballRateIssues } from '../utils/footba
 import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDraft';
 import { athleticSpecificationDetails } from './athleticSpecificationReference';
 import { itemQuantity, normalizeSets, setQuoteTotals } from './quotationSets';
-import { athleticDrainPerimeter, athleticOptionalRates, athleticRowContext, isFootballFieldScope, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
+import { athleticDrainPerimeter, athleticOptionalRates, athleticRateKey, athleticRowContext, footballGeometry, reconcileFootballRows, isFootballLayerRow, footballLayerDepthInput, updateFootballLayerDepth, isFootballFieldScope, buildAthleticDefaultRows, isExportableQuotationRow, reconcileAthleticRows } from './athleticRateLibrary';
 import { filterQuotationLeads, normalizeQuotationLead, quotationMetaForLead, quotationLeadKey, findQuotationLead } from '../utils/quotationLeadOptions';
 import { moveQuotationRowTo } from '../utils/quotationRowOrder';
 import QuotationChargeField from './QuotationChargeField';
@@ -62,6 +62,7 @@ import { readQuotationResponse, runQuotationPdfExport, fetchQuotationCatalogue }
 import { refreshQuotationAuthor, quotationContactEmail } from '../utils/quotationAuthor';
 import { quotePaperWidth } from '../utils/quotationPrintPreviewModel';
 import { quotationQuantityInput } from '../utils/quotationQuantity';
+import { quotationPercent, quotationPercentFields } from '../utils/quotationPercent';
 
 const QUOTATION_API_URL = '/api/quotations';
 const QUOTATION_ENGINE_VERSION = 'quotation-v1';
@@ -111,6 +112,7 @@ const INITIAL_QUOTE_META = {
     tcType: 'Equipment'
   };
 const INITIAL_QUOTE_PRICING = {
+    percentUnit: 'points',
     freightAmount: '',
     installationAmount: '',
     nonEquipmentDiscountPct: 0,
@@ -120,9 +122,10 @@ const INITIAL_QUOTE_PRICING = {
     freightInstallGstPct: 18
   };
 const INITIAL_ATHLETIC = {
+    percentUnit: 'points',
     preset: '400m - 8 lane benchmark', surfaceSystem: 'Full PUR System',
     areaMethod: 'Preset benchmark area', civilWorks: 'Yes', drainageWorks: 'Yes',
-    trackEquipment: 'No', footballField: 'No', footballArea: '', footballPerimeter: '', optionalRateKeys: [], installation: 'Inclusive', lengthPerimeter: '', breadth: '',
+    trackEquipment: 'No', footballField: 'No', footballLength: '', footballBreadth: '', footballArea: '', footballPerimeter: '', optionalRateKeys: [], installation: 'Inclusive', lengthPerimeter: '', breadth: '',
     laneWidth: 1.22, laneQuantity: '', manualArea: '', quotedSurfaceArea: '', drainPerimeter: '',
     gstPct: 18, discountPct: 0, freightAmount: 0, certificationAmount: 0,
     validityDays: 30, paymentTerms: '50% advance; balance as agreed'
@@ -153,10 +156,6 @@ function toNumber(value) {
 function money(value) {
   return toNumber(value).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 }
-function pctValue(value) {
-  const n = toNumber(value);
-  return n > 1 ? n / 100 : n;
-}
 function escapeHtml(value) {
   return String(value || '').replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -181,14 +180,14 @@ function calculateItemTotals(rows, pricing) {
   });
   const freight = quotationChargeAmount(pricing.freightAmount) + quotationCommercialSummary(rows, 'freight').amount;
   const installation = quotationChargeAmount(pricing.installationAmount) + quotationCommercialSummary(rows, 'installation').amount;
-  const equipmentDiscount = equipment * pctValue(pricing.equipmentDiscountPct);
-  const nonEquipmentDiscount = nonEquipment * pctValue(pricing.nonEquipmentDiscountPct);
+  const equipmentDiscount = equipment * quotationPercent(pricing.equipmentDiscountPct, pricing.percentUnit);
+  const nonEquipmentDiscount = nonEquipment * quotationPercent(pricing.nonEquipmentDiscountPct, pricing.percentUnit);
   const equipmentTaxable = Math.max(equipment - equipmentDiscount, 0);
   const nonEquipmentTaxable = Math.max(nonEquipment - nonEquipmentDiscount, 0);
   const freightInstall = freight + installation;
-  const equipmentGst = equipmentTaxable * pctValue(pricing.equipmentGstPct);
-  const nonEquipmentGst = nonEquipmentTaxable * pctValue(pricing.nonEquipmentGstPct);
-  const freightInstallGst = freightInstall * pctValue(pricing.freightInstallGstPct);
+  const equipmentGst = equipmentTaxable * quotationPercent(pricing.equipmentGstPct, pricing.percentUnit);
+  const nonEquipmentGst = nonEquipmentTaxable * quotationPercent(pricing.nonEquipmentGstPct, pricing.percentUnit);
+  const freightInstallGst = freightInstall * quotationPercent(pricing.freightInstallGstPct, pricing.percentUnit);
   const grandRaw = equipmentTaxable + nonEquipmentTaxable + freightInstall + equipmentGst + nonEquipmentGst + freightInstallGst;
   return {
     equipment, nonEquipment, subTotal: equipment + nonEquipment, freight, installation,
@@ -262,6 +261,7 @@ function QuotationBuilderContent() {
   const [specificationReferenceOpen, setSpecificationReferenceOpen] = useState(false);
   const [excludedAthleticLibraryKeys, setExcludedAthleticLibraryKeys] = useState([]);
   const [manageAthleticDefaults, setManageAthleticDefaults] = useState(true);
+  const [manageFootballDefaults, setManageFootballDefaults] = useState(false);
   const [meta, setMeta] = useState({ ...INITIAL_QUOTE_META });
   const [pricing, setPricing] = useState({ ...INITIAL_QUOTE_PRICING });
   const [exporting, setExporting] = useState(false);
@@ -323,7 +323,7 @@ function QuotationBuilderContent() {
     setStandardRows(prepared);
     setMeta(current => ({ ...current, clientName: String(draft.clientName || '').slice(0, 200), projectName: '', quotationTitle: '', quotationNo: '', clientEmail: '', clientBillingAddress: '', clientGstNumber: '', leadId: '', leadSourceName: '', leadSourceEmail: '', leadAttached: false, preparedBy: '', preparedByEdited: false, notes: '', tcType: 'Equipment' }));
     setAttachLead('');setActiveQuoteId('');setLastExport(null);setTermsByType({});setCommercialSettings({});
-    setPricing({freightAmount:'',installationAmount:'',nonEquipmentDiscountPct:0,equipmentDiscountPct:0,nonEquipmentGstPct:18,equipmentGstPct:18,freightInstallGstPct:18});
+    setPricing({ ...INITIAL_QUOTE_PRICING });
     setDraftFeedback({severity:prepared.length===requested.length&&prepared.every(r=>r.rate!==''&&r.unit)?'info':'warning',
       text:prepared.length===requested.length?'Assistant draft. Review catalogue items, rate and unit before saving. Not saved or linked to a lead yet.':'Some selected items are no longer in Equipment BD. Review the remaining draft before saving.'});
   }, [location.key, location.state, quoteType, catalog, catalogLoading, catalogOptionMap]);
@@ -448,6 +448,7 @@ function QuotationBuilderContent() {
   const standardPricing = useMemo(() => applyQuotationCommercialPricing(pricing, commercialSettings), [pricing, commercialSettings]);
   const totals = useMemo(() => calculateItemTotals(rows.filter(row => isExportableQuotationRow(row, quoteType)), standardPricing), [rows, standardPricing, quoteType]);
   const athleticRawPricing = useMemo(() => ({
+    percentUnit: athletic.percentUnit,
     freightAmount: athletic.freightAmount,
     installationAmount: athletic.installationAmount ?? '',
     certificationAmount: athletic.certificationAmount,
@@ -540,9 +541,11 @@ function QuotationBuilderContent() {
     [athletic, catalog?.presets]
   );
 
-  const baseRateLibrary = useMemo(() => mergeFootballCatalogueRates((catalog?.rateLibrary || []).filter(row => !isFieldEventRate(row)), catalog || {}), [catalog]);
+  const baseRateLibrary = useMemo(() => mergeFootballCatalogueRates((catalog?.rateLibrary || []).filter(row => isFootballFieldScope(row.Scope) || !isFieldEventRate(row)), catalog || {}), [catalog]);
   const optionalRates = useMemo(() => athleticOptionalRates(baseRateLibrary, athletic), [baseRateLibrary, athletic]);
-  const athleticContext = useMemo(() => ({ area: quotedSurfaceArea, perimeter: effectiveDrainPerimeter, footballArea: athletic.footballArea, footballPerimeter: athletic.footballPerimeter }), [quotedSurfaceArea, effectiveDrainPerimeter, athletic.footballArea, athletic.footballPerimeter]);
+  const football = useMemo(() => footballGeometry(athletic), [athletic]);
+  const footballDefaultCount = useMemo(() => baseRateLibrary.filter(row => isFootballFieldScope(row.Scope) && ['yes', 'true', '1', 'enabled', 'include'].includes(String(row['Include Default']).trim().toLowerCase())).length, [baseRateLibrary]);
+  const athleticContext = useMemo(() => ({ area: quotedSurfaceArea, perimeter: effectiveDrainPerimeter, footballArea: football.area, footballPerimeter: football.perimeter }), [quotedSurfaceArea, effectiveDrainPerimeter, football.area, football.perimeter]);
   const generatedAthleticDefaults = useMemo(() => [...buildAthleticDefaultRows(
     baseRateLibrary,
     athletic,
@@ -553,9 +556,15 @@ function QuotationBuilderContent() {
   const footballIssues = quoteType === 'athletic' ? footballRateIssues(athleticRows) : [];
 
   useEffect(() => {
-    if (quoteType !== 'athletic' || !manageAthleticDefaults || !catalog?.rateLibrary) return;
-    setAthleticRows(current => reconcileAthleticRows(current, generatedAthleticDefaults, excludedAthleticLibraryKeys, athleticContext));
-  }, [catalog?.rateLibrary, excludedAthleticLibraryKeys, generatedAthleticDefaults, manageAthleticDefaults, quoteType, athleticContext]);
+    if (quoteType !== 'athletic' || (!manageAthleticDefaults && !manageFootballDefaults) || !catalog?.rateLibrary || catalogLoading || catalogError) return;
+    setAthleticRows(current => (manageAthleticDefaults ? reconcileAthleticRows : reconcileFootballRows)(current, generatedAthleticDefaults, excludedAthleticLibraryKeys, athleticContext));
+  }, [catalog?.rateLibrary, excludedAthleticLibraryKeys, generatedAthleticDefaults, manageAthleticDefaults, manageFootballDefaults, quoteType, athleticContext, catalogLoading, catalogError]);
+
+  const applyFootballDefaults = () => {
+    setManageFootballDefaults(true);
+    setExcludedAthleticLibraryKeys(current => current.filter(key => !baseRateLibrary.some((row, index) => isFootballFieldScope(row.Scope) && athleticRateKey(row, index) === key)));
+    setAthletic(current => ({ ...current, footballField: 'Yes' }));
+  };
 
   const handleRowChange = (i, field, value) => {
     setRows(prev => {
@@ -622,6 +631,11 @@ function QuotationBuilderContent() {
     row.descHtml = plainTextToHtml(row.desc);
     return blank < 0 ? [...prev, row] : prev.map((old, i) => i === blank ? row : old);
   });
+  const footballLayerField = (row, index) => quoteType === 'athletic' && isFootballLayerRow(row) ? <TextField
+    fullWidth size="small" type="number" label="Layer thickness (mm)" value={footballLayerDepthInput(row)}
+    inputProps={{ min: 0, step: 'any', 'aria-label': `Layer thickness for ${row.libraryItem || `item ${index + 1}`} (mm)` }}
+    helperText={row.qtyEdited ? 'Measured quantity in use' : 'Area × depth; or enter measured volume above.'}
+    onChange={event => { const depth = event.target.value; setAthleticRows(current => current.map((item, i) => i === index ? updateFootballLayerDepth(item, depth, athleticContext) : item)); }} sx={{ ...fieldSx, mt: 0.75 }} /> : null;
   const addRow = () => setRows(prev => [...prev, { ...emptyRow }]);
   const moveRowTo = (fromIndex, toIndex) => { setExpandedLine(null); setRows(prev => moveQuotationRowTo(prev, fromIndex, toIndex)); };
   const removeRow = (i) => {
@@ -687,6 +701,9 @@ function QuotationBuilderContent() {
         libraryKey: r.libraryKey,
         libraryUnit: r.libraryUnit,
         qtyDriver: r.qtyDriver || '',
+        qtyEdited: Boolean(r.qtyEdited),
+        calculationEdited: Boolean(r.calculationEdited),
+        scope: r.scope,
         factor: toNumber(r.factor),
         qty: toNumber(r.qty),
         unit: r.unit || '',
@@ -809,8 +826,8 @@ function QuotationBuilderContent() {
       setQuoteOptionsOpen(false);
       const draftAttach = payload.builderState?.attachLead || payload.attach?.leadDisplay || '';
       setMeta({ ...INITIAL_QUOTE_META, ...draftMeta, leadId: draftAttach ? (payload.attach?.leadId || draftMeta.leadId || '') : '', leadAttached: Boolean(draftAttach) });
-      setPricing({ ...INITIAL_QUOTE_PRICING, ...(payload.builderState?.rawPricing || payload.pricing || {}) });
-      setAthletic({ ...INITIAL_ATHLETIC, ...(payload.athletic || {}) });
+      setPricing({ ...INITIAL_QUOTE_PRICING, ...quotationPercentFields(payload.builderState?.rawPricing || payload.pricing || {}, ['equipmentDiscountPct','nonEquipmentDiscountPct','equipmentGstPct','nonEquipmentGstPct','freightInstallGstPct']) });
+      setAthletic({ ...INITIAL_ATHLETIC, ...quotationPercentFields(payload.athletic || {}, ['gstPct','discountPct']) });
       setCommercialSettings(payload.builderState?.commercialSettings || {});
       setAthleticCommercialSettings(payload.builderState?.athleticCommercialSettings || {});
       setQuotationSets(draftSets);
@@ -821,6 +838,7 @@ function QuotationBuilderContent() {
       // Opening a saved revision must retain its actual rows, quantities and rates.
       // The existing Reload defaults button remains available when the user wants current library data.
       setManageAthleticDefaults(draftQuoteType !== 'athletic');
+      setManageFootballDefaults(false);
       setAttachLead(draftAttach);
       if (payload.builderState?.termsByType) {
         setTermsByType(payload.builderState.termsByType);
@@ -1233,7 +1251,6 @@ function QuotationBuilderContent() {
                   ['areaMethod', 'Area Calculation Method', catalog?.lists?.['Area Calculation Methods'] || []],
                   ['civilWorks', 'Civil Base Works', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
                   ['drainageWorks', 'Drainage Works', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
-                  ['footballField', 'Include Football Field Items', ['Yes', 'No']],
                   ['trackEquipment', 'Track Equipment', catalog?.lists?.['Yes / No'] || ['Yes', 'No']],
                   ['installation', 'Installation', catalog?.lists?.Installation || ['Inclusive', 'Extra']],
                 ].map(([key, label, options]) => (
@@ -1281,6 +1298,27 @@ function QuotationBuilderContent() {
                     inputProps={{ min: 0, step: 'any' }} sx={fieldSx} />
                 </Grid>
                 <Grid item xs={12}>
+                  <Box sx={{ border: '1px solid #dbe3ef', borderRadius: 2, p: 1.5 }}>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+                      <FormControlLabel control={<Switch checked={athletic.footballField === 'Yes'} onChange={(_, checked) => {
+                        if (checked) applyFootballDefaults();
+                        else { setManageFootballDefaults(true); setAthletic(a => ({ ...a, footballField: 'No' })); }
+                      }} />} label="Include Football Field Items" />
+                      <Typography variant="body2" color="text.secondary">{footballDefaultCount} defaults in Athletic Rate Library</Typography>
+                      {athletic.footballField === 'Yes' && <Button size="small" disabled={catalogLoading || Boolean(catalogError)} onClick={applyFootballDefaults}>Apply football defaults</Button>}
+                    </Box>
+                    {athletic.footballField === 'Yes' && <Grid container spacing={1.5} sx={{ mt: .5 }}>
+                      {[[ 'footballLength', 'Football length (m)' ], ['footballBreadth', 'Football breadth (m)'], ['footballArea', 'Football area (sqm)'], ['footballPerimeter', 'Football perimeter / drain length (m)']].map(([key, label]) => {
+                        const automatic = key === 'footballArea' ? football.area : key === 'footballPerimeter' ? football.perimeter : '';
+                        return <Grid item xs={12} sm={6} key={key}><TextField fullWidth size="medium" type="number" label={label} value={athletic[key] ?? ''}
+                          placeholder={automatic > 0 ? String(automatic) : undefined} inputProps={{ min: 0, step: 'any' }}
+                          helperText={key === 'footballArea' || key === 'footballPerimeter' ? (automatic > 0 ? `Effective: ${quotationQuantityInput(automatic)}. Leave blank to calculate from length and breadth.` : 'Enter surveyed value or fill length and breadth.') : undefined}
+                          onChange={event => { setManageFootballDefaults(true); setAthletic(current => ({ ...current, [key]: event.target.value })); }} sx={fieldSx}/></Grid>;
+                      })}
+                    </Grid>}
+                  </Box>
+                </Grid>
+                <Grid item xs={12}>
                   <TextField fullWidth size="medium" label="Payment Terms" value={athletic.paymentTerms}
                     onChange={e => setAthletic(a => ({ ...a, paymentTerms: e.target.value }))} sx={fieldSx} />
                 </Grid>
@@ -1303,7 +1341,7 @@ function QuotationBuilderContent() {
                 <Typography sx={{ ...sectionTitleSx, mb: 0 }}>{quoteType === 'athletic' ? 'Athletic Quotation Items' : 'Quotation Items'}</Typography>
                 <Typography sx={{ mt: 0.5, fontSize: '0.75rem', color: '#64748b' }}>
                   {quoteType === 'athletic'
-                    ? manageAthleticDefaults ? `${rows.filter(row => row.source === 'rate-library').length} enabled defaults from the Athletic Rate Library. Rates and calculations follow Administration; quotation overrides stay local.` : 'Saved rates and quantities retained. To apply current Athletic Rate Library defaults, use Options → Reload defaults.'
+                    ? manageAthleticDefaults ? `${rows.filter(row => row.source === 'rate-library').length} enabled defaults from the Athletic Rate Library. Rates and calculations follow Administration; quotation overrides stay local.` : 'Saved rates and quantities retained. Use Apply football defaults for football only, or Options → Reload defaults for all items.'
                     : 'Dropdowns and item details are supplied by Equipment BD.'}
                 </Typography>
               </Box>
@@ -1335,6 +1373,7 @@ function QuotationBuilderContent() {
                 onChange={(_, selected) => {
                   const keys = selected.map(option => option.key);
                   setExcludedAthleticLibraryKeys(current => current.filter(key => !keys.includes(key)));
+                  if (optionalRates.some(option => isFootballFieldScope(option.scope) && (keys.includes(option.key) || (athletic.optionalRateKeys || []).includes(option.key)))) setManageFootballDefaults(true);
                   setAthletic(current => ({ ...current, optionalRateKeys: [...new Set([...(current.optionalRateKeys || []).filter(key => !optionalRates.some(option => option.key === key)), ...keys])] }));
                 }}
                 renderInput={params => <TextField {...params} label="Add non-standard rate library items" placeholder="Search optional items" />} />
@@ -1394,6 +1433,7 @@ function QuotationBuilderContent() {
                     </Box>
                     <Box sx={{ gridArea: 'quantity', minWidth: 0 }}>
                       <TextField fullWidth size="small" type="number" label="Quantity" value={quotationQuantityInput(r.qty)} inputProps={{ min: 0, step: 'any' }} onChange={e => handleRowChange(i, 'qty', e.target.value)} sx={fieldSx} />
+                      {footballLayerField(r, i)}
                     </Box>
                     <Box sx={{ gridArea: 'rate', minWidth: 0 }}><TextField fullWidth size="small" type="number" label="Unit price (₹)" value={r.rateOverride != null && r.rateOverride !== '' ? r.rateOverride : (r.rate ?? '')} inputProps={{ min: 0, step: 'any' }} onChange={e => handleRowChange(i, 'rateOverride', e.target.value)} sx={fieldSx} /></Box>
                     <Box sx={{ gridArea: 'amount', minWidth: 0, alignSelf: 'center' }}><Typography variant="caption" color="text.secondary">Amount</Typography><Typography sx={{ fontSize: '.85rem', fontWeight: 800, overflowWrap: 'anywhere' }}>₹{money(toNumber(r.qty) * lineRate)}</Typography></Box>
@@ -1483,6 +1523,7 @@ function QuotationBuilderContent() {
                         ? <AthleticUnitField row={athleticRows[i]} quotedArea={athleticRowContext(athleticRows[i], athleticContext).area} options={[...(catalog?.lists?.Units || catalog?.lists?.Unit || []), ...(catalog?.rateLibrary || []).map(row => row.Unit).filter(Boolean)]} sx={fieldSx} onChange={converted => setAthleticRows(current => current.map((row, index) => index === i ? converted : row))} />
                         : <TextField fullWidth size="small" value={r.unit || ''} onChange={e => handleRowChange(i, 'unit', e.target.value)} sx={fieldSx} />}</TableCell>
                       <TableCell><TextField fullWidth size="small" type="number" value={quotationQuantityInput(r.qty)} inputProps={{ min: 0, step: 'any' }} onChange={e => handleRowChange(i, 'qty', e.target.value)} helperText={quoteType === 'athletic' ? athleticCalculationLabel(r) : r.qtyEdited ? 'Manual quantity' : r.qtyDriver || ''} sx={fieldSx} />
+                        {footballLayerField(r, i)}
                         {specification && r.libraryQtyDriver === 'AREA_X_FACTOR' && <Typography variant="caption" component="div" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>Library: {specification.referenceThickness}<br />Current: {specification.currentThickness}</Typography>}
                         {specification?.warning && <Tooltip title={specification.warning}><Typography component="div" variant="caption" color="error" sx={{ mt: 0.5 }}>Approval required</Typography></Tooltip>}
                         {quoteType === 'athletic' && <Tooltip title="Edit quantity calculation"><IconButton size="small" aria-label={`Edit calculation for item ${i + 1}`} onClick={() => setCalculationEditor({ rowIndex: i, driver: r.qtyEdited ? 'MANUAL' : r.qtyDriver || 'MANUAL', factor: r.qtyEdited || !r.qtyDriver ? r.qty : r.factor })}><EditOutlined fontSize="small" /></IconButton></Tooltip>}

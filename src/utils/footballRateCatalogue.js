@@ -88,6 +88,9 @@ export function mergeFootballCatalogueRates(saved = [], catalog = {}) {
     const rows = linked.get(key) || [];
     if (!rows.length) { merged.push(live); continue; }
     for (const row of rows) {
+      // Do not replace a conflicting row's description or silently drop it.
+      // Both rows need a visible, independent identity and an explicit mapping fix.
+      if (rows.length > 1) { merged.push({ ...row, __catalogKey: key, __catalogMissing: true, __savedRate: row.Rate, Rate: '' }); continue; }
       merged.push({ ...live, ...row, __catalogKey: key, __catalogItemType: live.__catalogItemType,
         __catalogMissing: rows.length > 1, 'Source/Comment': FOOTBALL_RATE_SOURCE,
         Rate: live.Rate, Description: live.Description,
@@ -95,7 +98,7 @@ export function mergeFootballCatalogueRates(saved = [], catalog = {}) {
     }
     linked.delete(key);
   }
-  for (const [key, rows] of linked) for (const row of rows) merged.push({ ...row, __catalogKey: key, __catalogMissing: true, Rate: '' });
+  for (const [key, rows] of linked) for (const row of rows) merged.push({ ...row, __catalogKey: key, __catalogMissing: true, __savedRate: row.Rate, Rate: '' });
   return orderFootballRateRows(merged);
 }
 
@@ -107,7 +110,12 @@ export function footballRateIssues(rows = []) {
     const override = row.rateOverride !== undefined && row.rateOverride !== null && clean(row.rateOverride) !== '' && Number.isFinite(Number(row.rateOverride)) && Number(row.rateOverride) >= 0;
     if (!override && (row.footballRateMissing || row.rate == null || clean(row.rate) === '')) issues.push(label + ': enter the unit price.');
     if (!clean(row.unit)) issues.push(label + ': select the unit.');
-    if (!(Number(row.qty) > 0)) issues.push(label + ': enter a positive quantity.');
+    if (!(Number(row.qty) > 0)) issues.push(label + ': enter a positive quantity' + (row.qtyDriver === 'AREA_X_FACTOR' && ['CUM', 'M3', 'M³'].includes(clean(row.unit).toUpperCase()) ? ' or layer thickness in mm.' : '.'));
+    if (!row.qtyEdited && !row.calculationEdited && row.itemCode === 'F:PVC' && row.qtyDriver === 'PERIMETER') issues.push(label + ': confirm actual subsoil pipe run length; it is not necessarily the perimeter.');
+    if (!row.qtyEdited && !row.calculationEdited && ['CUM', 'M3', 'M³'].includes(clean(row.unit).toUpperCase()) && row.qtyDriver === 'AREA_X_FACTOR' && Number(row.factor) === 1)
+      issues.push(label + ': confirm the 1 metre equivalent depth or enter the measured volume.');
+    if (!row.qtyEdited && !row.calculationEdited && ['JOB', 'LS', 'SET', 'EACH', 'NOS'].includes(clean(row.unit).toUpperCase()) && row.qtyDriver && row.qtyDriver !== 'MANUAL')
+      issues.push(label + ': use a fixed quantity for this unit or confirm the calculation.');
     return issues;
   });
 }

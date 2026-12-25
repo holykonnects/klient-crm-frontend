@@ -246,3 +246,43 @@ test('selected lead owner email is printed, even for duplicate lead displays; de
     expect(table()).not.toContain('Email ID: one@example.test');
   } finally {await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
 });
+
+
+test('saved athletic quote can apply football defaults independently and calculate the field from length and breadth', async () => {
+  global.IS_REACT_ACT_ENVIRONMENT=true;
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  const oldFetch=global.fetch, requests=[];
+  const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+  const historic={source:'rate-library',libraryKey:'historic-key',libraryItem:'Historic track',scope:'Surface',qty:42,rate:321,unit:'SQM',desc:'Historic track',itemType:'Non Equipment'};
+  const library=[{'Include Default':'Yes',Scope:'Football Field',System:'ALL',Item:'Subgrade',Unit:'SQM','Qty Driver':'AREA',Rate:180},{'Include Default':'Yes',Scope:'Football Field',System:'ALL',Item:'PCC',Unit:'CUM','Qty Driver':'AREA_X_FACTOR','Thickness/Factor':1,Rate:8300},{'Include Default':'Yes',Scope:'Football Field',System:'ALL',Item:'Edge',Unit:'RMT','Qty Driver':'PERIMETER',Rate:100}];
+  global.fetch=jest.fn(async(url,opts)=>{
+    if(opts?.method==='POST'){const body=JSON.parse(opts.body);requests.push(body);return response({ok:true,quote:{quoteId:'Q-2'}});}
+    if(url.includes('getCatalog'))return response({ok:true,data:{...catalogue,rateLibrary:library}});
+    if(url.includes('getLeadsForUser'))return response({ok:true,leads:[]});
+    if(url.includes('listQuotes'))return response({ok:true,quotes:[{quoteId:'Q-2',revision:1,quoteType:'athletic',title:'Saved athletic quote'}]});
+    if(url.includes('getQuote'))return response({ok:true,quote:{payload:{quoteType:'athletic',meta:{clientName:'Historic client'},athletic:{},items:[historic],builderState:{rows:[historic]}}}});
+    return response({ok:true});
+  });
+  const btn=label=>[...host.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+  const input=label=>document.getElementById([...host.querySelectorAll('label')].find(l=>l.textContent.trim()===label)?.htmlFor);
+  const change=(input,val)=>{Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(input,val);input.dispatchEvent(new Event('input',{bubbles:true}));};
+  try{
+    await act(async()=>{root.render(<MemoryRouter><QuotationBuilder/></MemoryRouter>);await tick();});
+    await act(async()=>{btn('Saved Quotes').click();await tick();});
+    await act(async()=>{document.querySelector('button[aria-label="Open for editing"]').click();await tick();await tick();});
+    expect(host.textContent).toContain('3 defaults in Athletic Rate Library');
+    expect(host.querySelectorAll('section[aria-label^="Quotation line "]')).toHaveLength(1);
+    const toggle=[...host.querySelectorAll('label')].find(l=>l.textContent.trim()==='Include Football Field Items').querySelector('input');
+    await act(async()=>{toggle.click();await tick();});
+    expect(host.querySelectorAll('section[aria-label^="Quotation line "]')).toHaveLength(4);
+    await act(async()=>{change(input('Football length (m)'),'100');change(input('Football breadth (m)'),'65');await tick();});
+    expect(host.textContent).toContain('Effective: 6500');expect(host.textContent).toContain('Effective: 330');
+    const depth=host.querySelector('input[aria-label="Layer thickness for PCC (mm)"]');expect(depth.value).toBe('');
+    await act(async()=>{change(depth,'150');await tick();});
+    await act(async()=>{btn('Save Draft').click();await tick();});
+    const items=requests.find(body=>body.action==='saveQuote').quote.payload.items;
+    expect(items.map(r=>[r.displayItem,r.qty,r.rate])).toEqual([['Historic track',42,321],['Subgrade',6500,180],['PCC',975,8300],['Edge',330,100]]);
+    await act(async()=>{toggle.click();await tick();});
+    expect(host.querySelectorAll('section[aria-label^="Quotation line "]')).toHaveLength(1);
+  }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
+});

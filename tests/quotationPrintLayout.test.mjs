@@ -7,7 +7,7 @@ import { quotationCommercialSummary, quotationChargeAmount } from '../src/utils/
 
 test('preserve the original New Template print range, margins, column widths, and no alternate renderer', () => {
  const source = fs.readFileSync('api/_lib/quotationPdfExport.js','utf8');
- assert.match(source, /range: "E2:L110", size: "A4"/);
+ assert.match(source, /range: `E2:L\$\{110 \+ extraRows\}`, size: "A4"/);
  assert.match(source, /fitw: "true"/);
  assert.match(source, /top_margin: "0.2", bottom_margin: "0.2", left_margin: "0.2", right_margin: "0.2"/);
  assert.match(source, /dependencies\.render \|\| exportNewTemplatePdf/);
@@ -70,25 +70,29 @@ test('actual template population keeps original geometry and writes a single num
  await populateNewTemplate('example',{},payload,[{width:1200,height:300}],read);
  const values=calls.find(call=>call.valueInputOption==='USER_ENTERED').data;
  assert.equal(values.find(row=>row.range.endsWith('!L72')).values[0][0],2500);
- assert.match(values.find(row=>row.range.endsWith('!B18:N18')).values[0][5],/,4,33,134\)$/);
+ assert.match(values.find(row=>row.range.endsWith('!B18:N18')).values[0][5],/,4,123,494\)$/);
  const ops=calls.flatMap(call=>call.requests||[]);
  assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
  const row18=ops.find(op=>op.updateDimensionProperties?.range.startIndex===17&&op.updateDimensionProperties?.range.endIndex===18&&op.updateDimensionProperties.fields==='pixelSize');
- assert.equal(row18.updateDimensionProperties.properties.pixelSize,160);
- assert.ok(ops.some(op=>op.autoResizeDimensions?.dimensions.dimension==='ROWS'));
- assert.equal(ops.filter(op=>op.updateDimensionProperties?.range.startIndex===17&&op.updateDimensionProperties?.range.endIndex===18&&op.updateDimensionProperties.fields==='pixelSize').at(-1).updateDimensionProperties.properties.pixelSize,210);
+ assert.equal(row18.updateDimensionProperties.properties.pixelSize,135);
+ assert.ok(ops.some(op=>op.mergeCells?.range.startRowIndex===17&&op.mergeCells.range.startColumnIndex===6&&op.mergeCells.range.endColumnIndex===8));
+ assert.ok(ops.some(op=>op.mergeCells?.range.startRowIndex===18&&op.mergeCells.range.startColumnIndex===6&&op.mergeCells.range.endColumnIndex===8));
+ assert.ok(ops.some(op=>op.mergeCells?.range.startRowIndex===17&&op.mergeCells.range.endRowIndex===19&&op.mergeCells.range.startColumnIndex===11));
+ assert.equal(values.find(row=>row.range.endsWith('!B19:N19')).values[0][10],'');
+ assert.equal(ops.find(op=>op.updateCells?.range.startRowIndex===18&&op.updateCells.range.startColumnIndex===6).updateCells.rows[0].values[0].userEnteredValue.stringValue,'Short description');
 });
 
 test('very long rich specification continues within the same table, with original quantity and photo on first row only',async()=>{
  const columns=[44,180,256,500,60,60,100,110];
  const html='<p><strong>'+('Long specification of materials and dimensions. '.repeat(70))+'</strong></p><p>END OF SPECIFICATION</p>';
  const items=[{itemCode:'LONG',qty:2,rate:100,descHtml:html,imageUrl:'https://example.test/a.png'},{itemCode:'SHORT',qty:1,rate:100,description:'Short',imageUrl:'https://example.test/b.png'}];
- const plan=templateContinuationRows(items,columns,'portrait');
+ const plan=templateContinuationRows(items,columns,'portrait',[{width:100,height:100},{width:100,height:100}]);
  const first=plan.rows.filter(row=>row.originalIndex===0);
- assert.ok(first.length>1);
- assert.equal(first.map(row=>row.descriptionCell.userEnteredValue.stringValue).join(''),templateRichCell(html,'').userEnteredValue.stringValue);
+ assert.ok(first.length>2);
+ assert.equal(first.filter(row=>row.descriptionCell).map(row=>row.descriptionCell.userEnteredValue.stringValue).join(''),templateRichCell(html,'').userEnteredValue.stringValue);
  assert.ok(first.every(row=>row.layout.fontSize===plan.fontSize));
- assert.ok(first.slice(1).every(row=>row.continuation&&!row.item.imageUrl&&!row.item.qty));
+ assert.ok(first.slice(1).every(row=>!row.primary));
+ assert.ok(first.filter(row=>row.continuation).every(row=>!row.item.imageUrl&&!row.item.qty));
  assert.equal(plan.imageRowIndices[1],first.length);
  const calls=[];
  const read=async(url,opts)=>{
@@ -103,4 +107,38 @@ test('very long rich specification continues within the same table, with origina
  assert.equal(itemRows.filter(row=>row.values[0][3]!== '').length,2);
  assert.ok(itemRows.filter(row=>row.values[0][3]==='').every(row=>row.values[0].slice(7).every(value=>value==='')));
  assert.deepEqual(result.imageRowIndices,plan.imageRowIndices);
+});
+
+test('photo rows never reduce original 53-item capacity; shifted totals and terms remain correct',async()=>{
+ const columns=[44,180,256,500,60,60,100,110];
+ const items=Array.from({length:53},(_,i)=>({itemCode:'ITEM-'+i,qty:2,rate:100,description:'Specification '+i,imageUrl:'https://example.test/a.png'}));
+ const img=items.map(()=>({width:250,height:140}));
+ const calls=[];
+ const read=async(url,opts)=>{
+   if(opts?.body) calls.push(JSON.parse(opts.body));
+   if(url.includes('columnMetadata')) return {sheets:[{properties:{sheetId:580725596,title:'New Template'},data:[{columnMetadata:columns.map(pixelSize=>({pixelSize}))}]}]};
+   if(url.includes('/values/')) return {values:[]};
+   return {};
+ };
+ const result=await populateNewTemplate('test',{}, {meta:{layout:'portrait',termsAndConditions:['Sample term']},pricing:{freightAmount:'Extra: 2500'},items},img,read);
+ assert.equal(result.extraRows,53);
+ assert.deepEqual(result.imageRowIndices,items.map((_,i)=>i*2));
+ const ops=calls.flatMap(call=>call.requests||[]);
+ assert.equal(ops.find(op=>op.insertDimension).insertDimension.range.startIndex,69);
+ assert.equal(ops.find(op=>op.insertDimension).insertDimension.range.endIndex,122);
+ const rows=calls.find(batch=>batch.valueInputOption==='USER_ENTERED').data;
+ const itemRows=rows.filter(row=>/!B\d+:N\d+$/.test(row.range));
+ assert.equal(itemRows.length,106);
+ assert.equal(itemRows.filter(row=>row.values[0][3]!=='').length,53);
+ assert.equal(itemRows.filter(row=>String(row.values[0][5]).startsWith('=IMAGE')).length,53);
+ assert.equal(rows.find(row=>row.range.endsWith('!L124')).values[0][0],'=SUM(L18:L123)');
+ assert.equal(rows.find(row=>row.range.endsWith('!L125')).values[0][0],2500);
+ assert.match(rows.find(row=>row.range.endsWith('!L127')).values[0][0],/\$M\$18:\$M\$123/);
+ assert.ok(ops.some(op=>op.updateCells?.range.startRowIndex===132&&op.updateCells.range.startColumnIndex===4));
+ assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
+});
+test('no-photo item uses one combined detail row, not an empty photo area',()=>{
+ const plan=templateContinuationRows([{itemCode:'A',description:'Short',qty:1},{itemCode:'B',description:'Also short',qty:1,imageUrl:'https://example.test/photo.png'}],[40,100,140,360,40,45,80,80],'portrait');
+ assert.deepEqual(plan.rows.map(row=>[row.kind,row.primary]),[['details',true],['photo',true],['details',false]]);
+ assert.equal(plan.imageRowIndices[1],1);
 });

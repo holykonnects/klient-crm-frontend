@@ -28,6 +28,10 @@ export function allocateSharedExpense({ totalAmount, gstPct = 0, allocations, sp
   const ids = allocations.map((row) => String(row?.costSheetId ?? "").trim());
   if (ids.some((id) => !id) || new Set(ids).size !== ids.length) throw new Error("Choose different, valid cost sheets.");
   if (splitMode !== "equal" && splitMode !== "custom") throw new Error("Choose equal or custom allocation.");
+  const details = allocations.map((row, i) => {
+    if (row?.details != null && typeof row.details !== "string") throw new Error(`Details for site ${i + 1} must be text.`);
+    return String(row?.details ?? "").trim();
+  });
   const shares = splitMode === "equal" ? equalShares(total, ids.length) : allocations.map((row) => toPaise(row.amount, "Site share"));
   if (shares.some((n) => n <= 0) || shares.reduce((sum, n) => sum + BigInt(n), 0n) !== BigInt(total)) {
     throw new Error("Every site share must be positive, and the shares must add up exactly to the total.");
@@ -43,6 +47,6 @@ export function allocateSharedExpense({ totalAmount, gstPct = 0, allocations, sp
     const cumulativeTax = roundRatio(gst * cumulative, BigInt(total));
     const tax = Number(cumulativeTax - priorTax);
     priorTax = cumulativeTax;
-    return { costSheetId, amount: (share - tax) / 100, gstAmount: tax / 100, gstPct: pct / 100, totalAmount: share / 100 };
+    return { costSheetId, details: details[i], amount: (share - tax) / 100, gstAmount: tax / 100, gstPct: pct / 100, totalAmount: share / 100 };
   });
 }

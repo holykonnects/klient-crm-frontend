@@ -4,7 +4,7 @@ import { allocateSharedExpense, equalShares, fromPaise, toPaise, MAX_SHARED_SHEE
 
 const money = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-const initial = () => ({ "Expense Paid To": "", "Expense Date": today(), Particular: "", Details: "", "Head Name": "", Subcategory: "", "Total Amount": "", "GST %": "", "Payment Source": "Company Paid", "Payment Status": "", "Voucher/Invoice No": "", "Attachment Link": "" });
+const initial = () => ({ "Expense Paid To": "", "Expense Date": today(), Particular: "", "Head Name": "", Subcategory: "", "Total Amount": "", "GST %": "", "Payment Source": "Company Paid", "Payment Status": "", "Voucher/Invoice No": "", "Attachment Link": "" });
 const fieldStyle = { "& .MuiInputBase-input": { fontSize: { xs: 16, sm: 14 } } };
 
 const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, validation, onSave, busy }, ref) {
@@ -12,6 +12,7 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
   const [selected, setSelected] = useState([]);
   const [splitMode, setSplitMode] = useState("equal");
   const [custom, setCustom] = useState({});
+  const [siteDetails, setSiteDetails] = useState({});
   const [error, setError] = useState("");
   const [moreDetails, setMoreDetails] = useState(false);
   const requestId = useRef(null);
@@ -23,7 +24,7 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
     setExpense((current) => ({ ...current, [key]: value, ...(key === "Head Name" ? { Subcategory: "" } : {}) }));
     setError("");
   };
-  const allocations = useMemo(() => selected.map((opt) => ({ costSheetId: opt.id, amount: custom[opt.id] ?? "" })), [selected, custom]);
+  const allocations = useMemo(() => selected.map((opt) => ({ costSheetId: opt.id, details: siteDetails[opt.id] ?? "", amount: custom[opt.id] ?? "" })), [selected, custom, siteDetails]);
   const summary = useMemo(() => {
     try {
       const rows = allocateSharedExpense({ totalAmount: expense["Total Amount"], gstPct: expense["GST %"], allocations, splitMode });
@@ -40,8 +41,8 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
     if (mode === "custom" && splitMode === "equal") {
       try {
         const amounts = equalShares(toPaise(expense["Total Amount"]), selected.length);
-        setCustom(Object.fromEntries(selected.map((opt, i) => [opt.id, fromPaise(amounts[i])])));
-      } catch { setCustom({}); }
+        setCustom(current => ({ ...current, ...Object.fromEntries(selected.map((opt, i) => [opt.id, current[opt.id] ?? fromPaise(amounts[i])])) }));
+      } catch { /* Keep previously entered rows if the total is not yet valid. */ }
     }
     setSplitMode(mode);
     setError("");
@@ -76,7 +77,7 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
   );
   return (
     <Box sx={{ display: "grid", gap: 1.5, minWidth: 0 }}>
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>Record a single expense for a person and allocate the total across their sites. Cost sheet ownership does not change.</Typography>
+      <Typography variant="body2" sx={{ color: "text.secondary" }}>Record a single expense for a person and allocate the total across their sites. Enter the common Particular here and separate Details for each site below. Cost sheet ownership does not change.</Typography>
       <Paper variant="outlined" sx={{ borderRadius: 2, p: { xs: 1.5, sm: 2 } }}>
         <Typography sx={{ fontWeight: 800, mb: 1.5 }}>1. Expense details</Typography>
         <Grid container spacing={1.5}>
@@ -94,9 +95,8 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
           <Grid item xs={12} sm={6}>{select("Payment Source", ["Company Paid", "Pending"])}</Grid>
           <Grid item xs={12}><Typography variant="caption" color="text.secondary">For existing site-specific advances, use the single cost sheet mode.</Typography></Grid>
           <Grid item xs={12}>
-            <Button size="small" onClick={() => setMoreDetails(v => !v)} aria-expanded={moreDetails} sx={{ textTransform: "none" }}>{moreDetails ? "Hide additional details" : "Add notes, invoice or attachment"}</Button>
+            <Button size="small" onClick={() => setMoreDetails(v => !v)} aria-expanded={moreDetails} sx={{ textTransform: "none" }}>{moreDetails ? "Hide invoice or attachment" : "Add invoice or attachment"}</Button>
             <Collapse in={moreDetails}><Grid container spacing={1.5} sx={{ pt: 1 }}>
-              <Grid item xs={12}>{text("Details", { multiline: true, minRows: 2 })}</Grid>
               <Grid item xs={12} sm={6}>{text("Voucher/Invoice No")}</Grid>
               <Grid item xs={12} sm={6}>{text("Attachment Link")}</Grid>
             </Grid></Collapse>
@@ -122,12 +122,14 @@ const SharedExpenseForm = forwardRef(function SharedExpenseForm({ options, valid
           <Button variant={splitMode === "equal" ? "contained" : "outlined"} disabled={locked} onClick={() => changeSplit("equal")} sx={{ textTransform: "none" }}>Equal split</Button>
           <Button variant={splitMode === "custom" ? "contained" : "outlined"} disabled={locked} onClick={() => changeSplit("custom")} sx={{ textTransform: "none" }}>Custom amount</Button>
         </Box>
+        {selected.length > 0 && <Typography variant="caption" color="text.secondary">Enter separate Details for each cost sheet. Particular is shared across all selected sites.</Typography>}
         {selected.map((opt, idx) => {
           const preview = summary.rows[idx];
           return (
-            <Box key={opt.id} sx={{ py: 1, borderBottom: "1px solid #eee", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(100px, 38%)", alignItems: "center", gap: 1 }}>
+            <Box key={opt.id} sx={{ py: 1, borderBottom: "1px solid #eee", display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "minmax(0, 1fr) minmax(0, 1.5fr) minmax(110px, 0.7fr)" }, alignItems: "center", gap: 1 }}>
               <Box sx={{ minWidth: 0 }}><Typography fontWeight={700} variant="body2" sx={{ overflowWrap: "anywhere" }}>{opt.row?.["Linked Entity Name"] || opt.id}</Typography><Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{opt.id}</Typography></Box>
-              {splitMode === "custom" ? <TextField size="small" fullWidth label="Share (₹)" value={custom[opt.id] ?? ""} disabled={locked} onChange={(e) => { setCustom((p) => ({ ...p, [opt.id]: e.target.value })); setError(""); }} inputProps={{ "aria-label": `Share of ${opt.id}`, inputMode: "decimal" }} sx={fieldStyle} /> : <Typography align="right" fontWeight={800}>{preview ? `₹ ${money(preview.totalAmount)}` : "—"}</Typography>}
+              <TextField size="small" fullWidth label="Details" value={siteDetails[opt.id] ?? ""} disabled={locked} onChange={(e) => { setSiteDetails(p => ({ ...p, [opt.id]: e.target.value })); setError(""); }} inputProps={{ "aria-label": `Details for ${opt.id}` }} multiline maxRows={5} sx={fieldStyle} />
+              {splitMode === "custom" ? <TextField size="small" fullWidth label="Amount (₹)" value={custom[opt.id] ?? ""} disabled={locked} onChange={(e) => { setCustom((p) => ({ ...p, [opt.id]: e.target.value })); setError(""); }} inputProps={{ "aria-label": `Share of ${opt.id}`, inputMode: "decimal" }} sx={fieldStyle} /> : <Typography aria-label={`Amount for ${opt.id}`} align="right" fontWeight={800}>{preview ? `₹ ${money(preview.totalAmount)}` : "—"}</Typography>}
             </Box>
           );
         })}

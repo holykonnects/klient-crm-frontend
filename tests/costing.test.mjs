@@ -239,13 +239,15 @@ test("empty line items cannot create a new sheet", async () => {
 test("shared expense allocates exact gross, net and GST in one atomic batch", async () => {
   const f = fixture({ costs: [cost, { ...cost, "Cost Sheet ID": "CS-2", Owner: "Other" }, { ...cost, "Cost Sheet ID": "CS-3" }] });
   const expense = { "Expense Paid To": "Supervisor", Particular: "Travel", "Head Name": "Materials", "Expense Date": "2026-12-24", "Payment Status": "paid", "Payment Source": "Company Paid", "Total Amount": "12000.01", "GST %": "18", "Entered By": "Finance" };
-  const data = { requestId: "00000000-0000-4000-8000-000000000001", expense, allocations: ["CS-1", "CS-2", "CS-3"].map(costSheetId => ({ costSheetId })), splitMode: "equal" };
+  const data = { requestId: "00000000-0000-4000-8000-000000000001", expense, allocations: ["CS-1", "CS-2", "CS-3"].map((costSheetId,i) => ({ costSheetId, details: ["Taxi to site","Site inspection",""][i] })), splitMode: "equal" };
   const result = await mutateCosting({ action: "addSharedExpense", data }, validation, f.open);
   assert.equal(result.count, 3);
   assert.equal(f.batches().length, 1);
   const batch = f.batches()[0], rows = appended(batch, 1);
   assert.deepEqual(rows.map(r => value(r, LINE_HEADERS, "Cost Sheet ID")), ["CS-1", "CS-2", "CS-3"]);
   assert.deepEqual(rows.map(r => value(r, LINE_HEADERS, "Total Amount")), [4000.01, 4000, 4000]);
+  assert.deepEqual(rows.map(r => value(r, LINE_HEADERS, "Particular")), ["Travel","Travel","Travel"]);
+  assert.deepEqual(rows.map(r => value(r, LINE_HEADERS, "Details")), ["Taxi to site","Site inspection",""]);
   assert.equal(rows.reduce((s,r) => s + Math.round(value(r, LINE_HEADERS, "Total Amount") * 100), 0), 1200001);
   assert.equal(rows.reduce((s,r) => s + Math.round(value(r, LINE_HEADERS, "GST Amount") * 100), 0), Math.round(1200001*18/118));
   assert.equal(value(rows[1], LINE_HEADERS, "Owner"), "Other");
@@ -261,13 +263,19 @@ test("shared expense allocates exact gross, net and GST in one atomic batch", as
 
 test("custom shared expense validates exact sums, duplicates, missing/archived sheets and advances before writing", async () => {
   const expense = { "Expense Paid To": "Supervisor", Particular: "Travel", "Head Name": "Materials", "Expense Date": "2026-12-24", "Payment Status": "paid", "Payment Source": "Company Paid", "Total Amount": "12000", "GST %": "0" };
-  const data = { requestId: "00000000-0000-4000-8000-000000000002", expense, allocations: [{costSheetId:"CS-1", amount:"5000"},{costSheetId:"CS-2",amount:"7000"}], splitMode:"custom" };
+  const data = { requestId: "00000000-0000-4000-8000-000000000002", expense, allocations: [{costSheetId:"CS-1", details:"Andheri taxi", amount:"5000"},{costSheetId:"CS-2",details:" Pune site travel ",amount:"7000"}], splitMode:"custom" };
   const valid = fixture({ costs: [cost, {...cost,"Cost Sheet ID":"CS-2"}] });
   await mutateCosting({ action: "addSharedExpense", data }, validation, valid.open);
-  assert.deepEqual(appended(valid.batches()[0],1).map(r=>value(r,LINE_HEADERS,"Total Amount")), [5000,7000]);
+  const rows=appended(valid.batches()[0],1);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Total Amount")), [5000,7000]);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Particular")), ["Travel","Travel"]);
+  assert.deepEqual(rows.map(r=>value(r,LINE_HEADERS,"Details")), ["Andheri taxi","Pune site travel"]);
   const invalid = [
     [{...data, allocations:[{costSheetId:"CS-1",amount:"5000"},{costSheetId:"CS-2",amount:"6999"}]}, /add up exactly/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
     [{...data, allocations:[{costSheetId:"CS-1",amount:"5000"},{costSheetId:"CS-1",amount:"7000"}]}, /different/, [cost]],
+    [{...data, allocations:[{...data.allocations[0],details:{invalid:true}},data.allocations[1]]}, /must be text/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data, expense:{...expense,Details:"Old shared detail"},allocations:data.allocations.map(({costSheetId,amount})=>({costSheetId,amount}))}, /Refresh and enter Details/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
+    [{...data, expense:{...expense,Particular:""}}, /particular/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],
     [data, /not found/, [cost]],
     [data, /Archived/, [cost,{...cost,"Cost Sheet ID":"CS-2", Status:"Archived"}]],
     [{...data, expense:{...expense,"Payment Source":"Advance"}}, /advances/, [cost,{...cost,"Cost Sheet ID":"CS-2"}]],

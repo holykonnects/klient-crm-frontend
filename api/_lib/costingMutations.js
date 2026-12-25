@@ -203,6 +203,12 @@ export async function mutateCosting(payload, validation, openStore = openCosting
     if (!/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error("Invalid shared expense reference");
     if (!clean(expense["Expense Paid To"]) || !clean(expense.Particular) || !clean(expense["Head Name"]) || !clean(expense["Expense Date"]) || !clean(expense["Payment Status"])) throw new Error("Enter the person, expense date, particular, head and payment status");
     if (!["Company Paid", "Pending"].includes(expense["Payment Source"])) throw new Error("Shared expense must be company paid or pending; advances remain linked to individual sheets");
+    // Older open forms may still submit a single shared Details value.
+    // Do not silently copy or discard that user's note; ask them to refresh.
+    if (clean(expense.Details) && (!Array.isArray(allocations) || allocations.some(row => typeof row?.details !== "string"))) {
+      throw new Error("Refresh and enter Details for each cost sheet before submitting the split.");
+    }
+    if (clean(expense.Details)) throw new Error("Details must be entered on individual cost sheet rows, not in the common expense.");
     const shares = allocateSharedExpense({ totalAmount: expense["Total Amount"], gstPct: expense["GST %"], allocations, splitMode });
     const sharedId = "SHARED-" + requestId;
     for (const share of shares) {
@@ -216,6 +222,7 @@ export async function mutateCosting(payload, validation, openStore = openCosting
     for (const share of shares) {
       const fields = ["Expense Paid To", "Head Name", "Subcategory", "Expense Date", "Entered By", "Particular", "Details", "Payment Status", "Payment Source", "Attachment Link", "Voucher/Invoice No"];
       const row = Object.fromEntries(fields.map((key) => [key, clean(expense[key])]));
+      row.Details = share.details;
       addItems([{ ...row, "Entry Tag": "Shared Expense", "Shared Expense ID": sharedId,
         Amount: share.amount, "GST %": share.gstPct, "GST Amount": share.gstAmount, "Total Amount": share.totalAmount,
         QTY: "", Rate: "", "Advance ID": "", "Advance Applied Amount": "",

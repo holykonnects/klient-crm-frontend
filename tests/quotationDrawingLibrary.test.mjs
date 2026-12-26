@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { createSignedToken, verifySignedToken } from '../api/_lib/sessionAuth.js';
 import { uploadStandardQuotationDrawing, listQuotationDrawings, verifiedQuotationDrawing } from '../api/_lib/quotationDrawingLibrary.js';
 import { populateNewTemplate, startQuotationPdfExport, prepareQuotationPdfExport, finishQuotationPdfExport, waitForQuotationImages } from '../api/_lib/quotationPdfExport.js';
-import { quotationDrawingLayout } from '../src/utils/quotationPrintPreviewModel.js';
+import { quotationDrawingLayout, adjustedQuotationPrintColumns } from '../src/utils/quotationPrintPreviewModel.js';
 const id='sampleDrawingFileId000000000001',folder='sampleQuotationFolder0000000001';
 const session={sub:'reviewer'},secret='drawing-regression-only';
 const sign=payload=>createSignedToken(payload,{secret}),verify=token=>verifySignedToken(token,{secret});
@@ -45,10 +45,10 @@ test('drawing is fitted proportionately, before the original header, with no cha
  const ops=calls.at(-1).requests;
  assert.deepEqual(ops[0].insertDimension.range,{sheetId:1,dimension:'ROWS',startIndex:16,endIndex:17});
  assert.deepEqual(ops[1].mergeCells.range,{sheetId:1,startRowIndex:16,endRowIndex:17,startColumnIndex:4,endColumnIndex:12});
- const fit=quotationDrawingLayout(size,columns,'portrait');
+ const fit=quotationDrawingLayout(size,adjustedQuotationPrintColumns(columns),'portrait');
  assert.equal(ops[2].updateDimensionProperties.properties.pixelSize,fit.rowHeight);assert.ok(Math.abs(fit.width/fit.height-2)<.015);
  assert.match(ops[3].updateCells.rows[0].values[0].userEnteredValue.formulaValue,new RegExp(',4,'+fit.height+','+fit.width+'\\)$'));
- assert.ok(!calls.flatMap(x=>x.requests||[]).some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
+ assert.deepEqual(calls.flatMap(x=>x.requests||[]).filter(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS').map(op=>[op.updateDimensionProperties.range.startIndex,op.updateDimensionProperties.properties.pixelSize]),[[5,102],[7,362]]);
  }finally{if(before===undefined)delete process.env.CRM_SESSION_SECRET;else process.env.CRM_SESSION_SECRET=before;}
 });
 test('actual export stage waits for drawing and shifted photo rows, blocks a broken drawing',async()=>{

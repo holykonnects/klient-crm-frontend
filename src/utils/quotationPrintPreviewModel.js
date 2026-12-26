@@ -52,9 +52,16 @@ export function quotationDrawingLayout(size, columnWidths = DEFAULT_PRINT_COLUMN
   const fit={width:Math.max(1,Math.floor(size.width*scale)),height:Math.max(1,Math.floor(size.height*scale))};
   return { ...fit,rowHeight:fit.height+16,totalWidth:width };
 }
-export function printColumnPercentages(columnWidths = []) {
-  const w = columnWidths.length === 8 && columnWidths.every(v => Number.isFinite(v) && v > 0)
+// The approved template remains untouched; only the generated copy and
+// its matching preview gain two pixels in Item (F) and merged Description (G:H).
+export function adjustedQuotationPrintColumns(columnWidths = []) {
+  const base = columnWidths.length === 8 && columnWidths.every(v => Number.isFinite(v) && v > 0)
     ? columnWidths : DEFAULT_PRINT_COLUMNS;
+  return base.map((width,index) => width + ([1,3].includes(index) ? 2 : 0));
+}
+
+export function printColumnPercentages(columnWidths = []) {
+  const w = adjustedQuotationPrintColumns(columnWidths);
   const sum = w.reduce((a,b) => a+b, 0);
   return [w[0], w[1], w[2]+w[3], ...w.slice(4)].map(v => v/sum*100);
 }

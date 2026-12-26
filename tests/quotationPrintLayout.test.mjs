@@ -11,7 +11,7 @@ test('preserve the original New Template print range, margins, column widths, an
  assert.match(source, /fitw: "true"/);
  assert.match(source, /top_margin: "0.2", bottom_margin: "0.2", left_margin: "0.2", right_margin: "0.2"/);
  assert.match(source, /dependencies\.render \|\| exportNewTemplatePdf/);
- assert.doesNotMatch(source, /dimension: "COLUMNS"|renderQuotationPrint/);
+ assert.doesNotMatch(source, /renderQuotationPrint/);
  assert.match(source, /horizontalAlignment: "CENTER", verticalAlignment: "MIDDLE", padding: \{ top: 2, bottom: 2, left: 3, right: 3 \}/);
 });
 test('text wraps without reducing the font, while original columns remain fixed', () => {
@@ -69,11 +69,13 @@ test('actual template population keeps original geometry and writes a single num
  await populateNewTemplate('example',{},payload,[{width:1200,height:300}],read);
  const values=calls.find(call=>call.valueInputOption==='USER_ENTERED').data;
  assert.equal(values.find(row=>row.range.endsWith('!L72')).values[0][0],2500);
- assert.match(values.find(row=>row.range.endsWith('!B18:N18')).values[0][5],/,4,123,494\)$/);
+ assert.match(values.find(row=>row.range.endsWith('!B18:N18')).values[0][5],/,4,124,496\)$/);
  const ops=calls.flatMap(call=>call.requests||[]);
- assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
+ assert.deepEqual(ops.filter(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS').map(op=>[op.updateDimensionProperties.range.startIndex,op.updateDimensionProperties.range.endIndex]),[[5,6],[7,8]]);
+ assert.deepEqual(ops.filter(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS').map(op=>[op.updateDimensionProperties.range.startIndex,op.updateDimensionProperties.properties.pixelSize]),[[5,102],[7,362]]);
+ assert.ok(ops.some(op=>op.repeatCell?.range.startRowIndex===17&&op.repeatCell?.range.startColumnIndex===5&&op.repeatCell?.cell?.userEnteredFormat?.wrapStrategy==='WRAP'));
  const row18=ops.find(op=>op.updateDimensionProperties?.range.startIndex===17&&op.updateDimensionProperties?.range.endIndex===18&&op.updateDimensionProperties.fields==='pixelSize');
- assert.equal(row18.updateDimensionProperties.properties.pixelSize,135);
+ assert.equal(row18.updateDimensionProperties.properties.pixelSize,136);
  assert.ok(ops.some(op=>op.mergeCells?.range.startRowIndex===17&&op.mergeCells.range.startColumnIndex===6&&op.mergeCells.range.endColumnIndex===8));
  assert.ok(ops.some(op=>op.mergeCells?.range.startRowIndex===18&&op.mergeCells.range.startColumnIndex===6&&op.mergeCells.range.endColumnIndex===8));
  assert.ok(ops.some(op=>op.mergeCells?.range.startRowIndex===17&&op.mergeCells.range.endRowIndex===19&&op.mergeCells.range.startColumnIndex===11));
@@ -134,7 +136,7 @@ test('photo rows never reduce original 53-item capacity; shifted totals and term
  assert.equal(rows.find(row=>row.range.endsWith('!L125')).values[0][0],2500);
  assert.match(rows.find(row=>row.range.endsWith('!L127')).values[0][0],/\$M\$18:\$M\$123/);
  assert.ok(ops.some(op=>op.updateCells?.range.startRowIndex===132&&op.updateCells.range.startColumnIndex===4));
- assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
+ assert.deepEqual(ops.filter(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS').map(op=>[op.updateDimensionProperties.range.startIndex,op.updateDimensionProperties.range.endIndex]),[[5,6],[7,8]]);
 });
 test('no-photo item uses one combined detail row, not an empty photo area',()=>{
  const plan=templateContinuationRows([{itemCode:'A',description:'Short',qty:1},{itemCode:'B',description:'Also short',qty:1,imageUrl:'https://example.test/photo.png'}],[40,100,140,360,40,45,80,80],'portrait');
@@ -168,7 +170,7 @@ test('all prose uses the same scaled Montserrat point size; only narrow headings
  assert.ok(formatted.filter(op=>!fitted.includes(op)).every(op=>(op.repeatCell?.cell.userEnteredFormat.textFormat?.fontSize ?? op.updateCells.rows[0].values[0].userEnteredFormat.textFormat.fontSize)===font));
  const uniform=ops.find(op=>op.repeatCell?.range.startRowIndex===2&&op.repeatCell.range.endRowIndex===101);
  assert.equal(uniform.repeatCell.cell.userEnteredFormat.textFormat.fontFamily,'Montserrat');
- assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
+ assert.deepEqual(ops.filter(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS').map(op=>[op.updateDimensionProperties.range.startIndex,op.updateDimensionProperties.range.endIndex]),[[5,6],[7,8]]);
  const heightFor=row=>ops.filter(op=>op.updateDimensionProperties?.range.startIndex===row-1&&op.updateDimensionProperties.fields==='pixelSize').at(-1)?.updateDimensionProperties.properties.pixelSize;
  assert.ok(heightFor(13)>heightFor(11)); // address expands; short metadata remains compact
  assert.ok(heightFor(80)>24); // terms grow, not shrink
@@ -208,7 +210,7 @@ test('Grand Total spans empty label cells; large Indian currency and Quantity fi
  assert.equal(itemDetails.join(''),payload.items.map(item=>item.description).join(''));
  const written=calls.find(call=>call.valueInputOption==='USER_ENTERED').data;
  assert.equal(written.find(entry=>entry.range.endsWith('!L79')).values[0][0].slice(0,9),'=ROUNDUP(');
- assert.ok(!ops.some(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS'));
+ assert.deepEqual(ops.filter(op=>op.updateDimensionProperties?.range.dimension==='COLUMNS').map(op=>[op.updateDimensionProperties.range.startIndex,op.updateDimensionProperties.range.endIndex]),[[5,6],[7,8]]);
 });
 
  test('original template E8 always prints Rido contact, not client or static template email',async()=>{
@@ -275,7 +277,7 @@ test("native page assembly preserves order and splits only between safe blocks",
  const pdf=await PDFDocument.load(result);
  assert.equal(pdf.getPageCount(),3);
  assert.ok(pdf.getPages().every(p=>p.getWidth()===595&&p.getHeight()===842));
- assert.deepEqual(calls.slice(0,2),[[2,20],[21,40]]);
+ assert.deepEqual(calls,[[2,20],[2,11],[12,20],[21,40]]);
  assert.ok(calls.some(([a,b])=>a===2&&b===11)&&calls.some(([a,b])=>a===12&&b===20));
  await assert.rejects(assembleNativeQuotationPages([{start:2,end:20,breaks:[]}],render),/exceeds a printable page/);
 });

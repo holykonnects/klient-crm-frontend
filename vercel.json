@@ -1,7 +1,8 @@
 {
   "functions": {
     "api/*.js": {
-      "includeFiles": "public/assets/*.png"
+      "includeFiles": "public/assets/*.png",
+      "maxDuration": 60
     }
   },
   "rewrites": [

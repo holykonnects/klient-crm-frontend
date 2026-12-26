@@ -11,7 +11,8 @@ import { updateQuotationDescriptionDraft } from '../utils/quotationDescriptionDr
 import { isExportableQuotationRow } from './athleticRateLibrary';
 import { quotationGeneratedByEmail, quotationContactLine } from '../utils/quotationAuthor';
 import { formatQuotationQuantity } from '../utils/quotationQuantity';
-import { printColumnPercentages, printPreviewModel, printMoney, printTitle, printFitFontSize, quotePaperWidth, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT } from '../utils/quotationPrintPreviewModel';
+import { quotationImageDisplay } from '../utils/quotationImageDisplay';
+import { quotationDrawingLayout, printColumnPercentages, printPreviewModel, printMoney, printTitle, printFitFontSize, quotePaperWidth, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT } from '../utils/quotationPrintPreviewModel';
 import './quotation-print-preview.css';
 
 function displayDate(value) {
@@ -161,6 +162,18 @@ function PrintPhoto({ src, label }) {
   </td>;
 }
 
+function PrintDrawing({drawing,template,layout,innerWidth}) {
+  const [size,setSize]=useState(null),[failed,setFailed]=useState(false);
+  const src=quotationImageDisplay(drawing);
+  const frame=quotationDrawingLayout(size,template?.columnWidths,layout);
+  const scale=frame?innerWidth/frame.totalWidth:1;
+  return <tr className="quote-print-drawing"><td colSpan={7} aria-label="Quotation drawing">
+    {failed||!src?<span className="quote-print-photo-error">Drawing unavailable. Replace the drawing before exporting.</span>:
+      <img src={src} alt={drawing.imageName||"Quotation drawing"} onLoad={event=>setSize({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)}
+        style={frame?{width:frame.width*scale,height:frame.height*scale,margin:`${8*scale}px auto`}:{maxHeight:320,maxWidth:"100%"}}/>}
+  </td></tr>;
+}
+
 function PrintItems({ items, fit }) {
   return <>
     <tr className="quote-print-column-head">{PRINT_COLUMN_LABELS.map((label, column) => <th key={label} scope="col" style={fit(label, column, true)}>{label}</th>)}</tr>
@@ -258,6 +271,7 @@ export default function QuotationSheetPreview({
         <colgroup>{widths.map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
         <tbody>
           <PreviewHeader meta={meta} template={template} />
+          {meta.drawing&&<PrintDrawing key={meta.drawing.imageUrl} drawing={meta.drawing} template={template} layout={meta.layout} innerWidth={innerWidth}/>}
           <PrintItems items={model.items} fit={fit} />
           <PrintSummary summary={model.summary} fit={fit} />
           {printedTerms.map(({ term, index }, serial) => <tr key={index} className="quote-print-term">

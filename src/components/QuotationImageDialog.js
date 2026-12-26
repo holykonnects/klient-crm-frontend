@@ -18,7 +18,7 @@ function readFile(file) {
   });
 }
 
-export function QuotationImageUpload({ onUploaded, onBusy, disabled, label = 'Upload image' }) {
+export function QuotationImageUpload({ onUploaded, onBusy, disabled, label = 'Upload image', drawing = false }) {
   const input = useRef(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -33,16 +33,16 @@ export function QuotationImageUpload({ onUploaded, onBusy, disabled, label = 'Up
       const base64 = await readFile(file);
       const response = await fetch('/api/quotations', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'uploadImage', file: { name: file.name, type: file.type, base64 } }),
+        body: JSON.stringify({ action: drawing ? 'uploadQuotationDrawing' : 'uploadImage', file: { name: file.name, type: file.type, base64 } }),
       });
       const result = await response.json();
-      if (!response.ok || !result.ok || !result.imageUrl) throw new Error(result.error || 'Image upload failed.');
-      onUploaded({ imageUrl: result.imageUrl, imagePreviewUrl: result.imagePreviewUrl, imageName: result.imageName, imageRemoved: false });
+      if (!response.ok || !result.ok || !result.imageUrl || (drawing&&!result.drawingToken)) throw new Error(result.error || 'Image upload failed.');
+      onUploaded({ imageUrl: result.imageUrl, imagePreviewUrl: result.imagePreviewUrl, imageName: result.imageName, imageRemoved: false, ...(drawing ? {drawingToken:result.drawingToken} : {}) });
     } catch (err) { setError(err.message || 'Image upload failed.'); }
     finally { setBusy(false); onBusy?.(false); if (input.current) input.current.value = ''; }
   }
   return <Box sx={{ minWidth: 0 }}>
-    <input ref={input} hidden type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" aria-label="Choose a quotation image file" onChange={event => upload(event.target.files?.[0])} />
+    <input ref={input} hidden type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" aria-label={drawing?"Choose a standard quotation drawing file":"Choose a quotation image file"} onChange={event => upload(event.target.files?.[0])} />
     <Button disabled={busy || disabled} startIcon={busy ? <CircularProgress size={16} /> : <CloudUploadOutlined />} variant="outlined"
       onClick={() => input.current?.click()}>{busy ? 'Uploading…' : label}</Button>
     <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: .4 }}>PNG or JPEG, up to 2 MB.</Typography>

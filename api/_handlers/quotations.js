@@ -1,5 +1,5 @@
 import { SHEETS } from "../_lib/crmConfig.js";
-import { appendValues, appendedRowNumber, buildRow, getSheetsAuthSubjects, getValues, resolveSheetTitle, rowsToObjects, updateCell, updateValues } from "../_lib/googleSheets.js";
+import { appendValues, appendedRowNumber, buildRow, columnName, getSheetsAuthSubjects, getValues, resolveSheetTitle, rowsToObjects, updateCell, updateValues } from "../_lib/googleSheets.js";
 import { buildQuotationSetWorkbook } from "../_lib/quotationSetExport.js";
 import { exportQuotationToDrive, startQuotationPdfExport, prepareQuotationPdfExport, finishQuotationPdfExport } from "../_lib/quotationPdfExport.js";
 import { readQuotationExportReceipt } from "../_lib/quotationExportReceipt.js";
@@ -14,6 +14,7 @@ import { fieldEventIssues } from "../../src/components/fieldEventPackages.js";
 import { requireSession, verifySignedToken } from "../_lib/sessionAuth.js";
 import { uploadQuotationImage, attachQuotationCatalogPreviews } from "../_lib/quotationImageUpload.js";
 import { getQuotationPrintTemplate } from "../_lib/quotationPrintTemplate.js";
+import { listQuotationDrawings, uploadStandardQuotationDrawing, verifiedQuotationDrawing } from "../_lib/quotationDrawingLibrary.js";
 
 export const QUOTATION_ENGINE_VERSION = "quotation-v1";
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
@@ -105,6 +106,17 @@ async function getAdminTable(table, user) {
   throw adminSheetAccessError(table, spreadsheetId, failures);
 }
 
+async function readBackRateRow(spreadsheetId,sheetName,headers,rowNumber,auth,expected = {}) {
+  if(!rowNumber)return null;
+  try {
+    const values=await getValues(spreadsheetId,sheetName,`A${rowNumber}:${columnName(headers.length)}${rowNumber}`,auth);
+    if(!values[0]||!values[0].some(value=>clean(value)))return null;
+    const row={...Object.fromEntries(headers.map((header,index)=>[header,values[0][index]??""])),__rowNumber:rowNumber};
+    const identity=["Item","Scope","System","Include Default"];
+    if(identity.some(k=>expected[k]!=null && clean(row[k]).toLowerCase()!==clean(expected[k]).toLowerCase()))return null;
+    return clean(row.Item)?row:null;
+  } catch {return null;}
+}
 async function saveAdminRow(table, user, submitted) {
   const definition = ADMIN_TABLES[table];
   if (!definition) throw new Error(`Unknown quotation configuration table: ${table}`);
@@ -141,7 +153,8 @@ async function saveAdminRow(table, user, submitted) {
       if (rowNumber >= 2 && table === "rates") {
         mutationStarted = true;
         await updateValues(spreadsheetId, sheetName, rowNumber, buildRow(headers, submitted, { timestampFields: [] }), auth);
-        return { ok: true, created: false, rowNumber, engineVersion: QUOTATION_ENGINE_VERSION };
+        const savedRow=await readBackRateRow(spreadsheetId,sheetName,headers,rowNumber,auth,submitted);
+        return { ok: true, created: false, rowNumber, savedRow, engineVersion: QUOTATION_ENGINE_VERSION };
       }
       if (rowNumber >= 2) {
         const firstHeader = editableHeaders[0];
@@ -174,7 +187,8 @@ async function saveAdminRow(table, user, submitted) {
     const concatColumn = headers.indexOf("concat") + 1;
     await updateCell(spreadsheetId, sheetName, createdRow, concatColumn, `=A${createdRow}&" : "&B${createdRow}&" : "&C${createdRow}`, auth);
   }
-  return { ok: true, created: true, rowNumber: createdRow, engineVersion: QUOTATION_ENGINE_VERSION };
+  const savedRow=table==="rates"?await readBackRateRow(spreadsheetId,sheetName,headers,createdRow,auth,submitted):undefined;
+  return { ok: true, created: true, rowNumber: createdRow, savedRow, engineVersion: QUOTATION_ENGINE_VERSION };
 }
 
 async function setRateDefault(user, selection = {}) {
@@ -214,7 +228,8 @@ async function setRateDefault(user, selection = {}) {
       if (row) {
         mutationStarted = true;
         await updateCell(spreadsheetId, sheetName, row.__rowNumber, column, value, auth);
-        return { ok: true, rowNumber: row.__rowNumber, checked: selection.checked };
+        const savedRow=await readBackRateRow(spreadsheetId,sheetName,headers,row.__rowNumber,auth,{...row,"Include Default":value});
+        return { ok: true, rowNumber: row.__rowNumber, checked: selection.checked,savedRow };
       }
       if (!candidate) { const error = new Error("Rate row changed. Refresh and try again."); error.status = 409; throw error; }
       if (!selection.checked) return { ok: true, checked: false };
@@ -223,7 +238,9 @@ async function setRateDefault(user, selection = {}) {
       }
       mutationStarted = true;
       const result = await appendValues(spreadsheetId, sheetName, buildRow(headers, { ...candidate, "Include Default": value }, { timestampFields: [] }), auth);
-      return { ok: true, rowNumber: appendedRowNumber(result), checked: selection.checked };
+      const rowNumber=appendedRowNumber(result);
+      const savedRow=await readBackRateRow(spreadsheetId,sheetName,headers,rowNumber,auth,{...candidate,"Include Default":value});
+      return { ok: true, rowNumber, checked: selection.checked,savedRow };
     } catch (error) {
       if (error.status || (mutationStarted && ![401, 403].includes(error.googleStatus))) throw error;
       failures.push(adminSheetAuthFailure(auth, error));
@@ -389,6 +406,7 @@ async function attachQuotationToLead(payload, pdfUrl) {
 }
 
 async function prepareQuotationExport(payload = {}, user, loginRows) {
+  if(payload.meta?.drawing) verifiedQuotationDrawing(payload.meta.drawing);
   if (payload.quoteType === 'athletic') {
     const issues = footballRateIssues(payload.items || []);
     if (issues.length) throw new Error('Football items need review: ' + issues.join(' '));
@@ -427,6 +445,12 @@ export default async function handler(req, res) {
         res.setHeader('X-Content-Type-Options', 'nosniff');
         return res.status(200).end(image.body);
       }
+      if (action === "listQuotationDrawings") {
+        const session=requireSession(req);
+        if (!canUseQuotation(session.sub,await getLoginRows())) return res.status(403).json({ok:false,error:'Quotation access required'});
+        res.setHeader('Cache-Control','private, no-store');
+        return res.status(200).json({ok:true,drawings:await listQuotationDrawings(session)});
+      }
       if (action === "getPrintTemplate") {
         const session = requireSession(req);
         if (!canUseQuotation(session.sub, await getLoginRows())) throw Object.assign(new Error("Unauthorized: no access to Quotation"), { status: 403 });
@@ -434,6 +458,7 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, data: await getQuotationPrintTemplate() });
       }
       if (action === "getCatalog") {
+        res.setHeader?.("Cache-Control","private, no-store, max-age=0");
         const result = req.query.type === "athletic" ? await getAthleticCatalog() : await getCatalog();
         // Old browser sessions still receive the catalogue; signed previews require a current quotation session.
         try {
@@ -462,11 +487,16 @@ export default async function handler(req, res) {
           throw error;
         }
       }
-      if (action === "getAdminTable") return res.status(200).json(await getAdminTable(clean(req.query.table), req.query.user));
+      if (action === "getAdminTable") {res.setHeader?.("Cache-Control","private, no-store, max-age=0");return res.status(200).json(await getAdminTable(clean(req.query.table), req.query.user));}
       return res.status(400).json({ ok: false, error: "Invalid action" });
     }
     if (req.method === "POST") {
       const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+      if (body.action === "uploadQuotationDrawing") {
+        const session=requireSession(req);
+        if (!canUseQuotation(session.sub,await getLoginRows())) return res.status(403).json({ok:false,error:'Quotation access required'});
+        return res.status(200).json({ok:true,...await uploadStandardQuotationDrawing(body.file,session)});
+      }
       if (body.action === "uploadImage") {
         const session = requireSession(req);
         if (!canUseQuotation(session.sub, await getLoginRows())) return res.status(403).json({ ok: false, error: 'Quotation access required' });

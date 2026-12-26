@@ -149,7 +149,8 @@ test("saved Football Field standard and optional rows read back into the athleti
         rateValues[n - 1] = JSON.parse(init.body).values[0];
         return json({ updatedRows: 1 });
       }
-      return json({ values: rateValues });
+      const exact=path.match(/!A(\d+):G\d+$/);
+      return json({ values: exact ? [rateValues[Number(exact[1])-1]] : rateValues });
     }
     if (path.includes("'Presets'")) return json({ values: [["Preset"], ["Track"]] });
     if (path.includes("'Lists'")) return json({ values: [["Track Systems"], ["Full PUR System"]] });
@@ -165,8 +166,8 @@ test("saved Football Field standard and optional rows read back into the athleti
   try {
     const standard = { "Include Default": "Yes", Scope: "Football Field", System: "ALL", Item: "Turf", Unit: "SQM", "Qty Driver": "AREA", Rate: 100 };
     const optional = { ...standard, "Include Default": "No", Item: "Fence", Unit: "RMT", "Qty Driver": "PERIMETER", Rate: 200 };
-    assert.equal((await save(standard)).data.rowNumber, 3);
-    assert.equal((await save(optional)).data.rowNumber, 4);
+    const created=await save(standard);assert.equal(created.data.rowNumber,3);assert.equal(created.data.savedRow.Item,"Turf");assert.equal(created.data.savedRow.__rowNumber,3);
+    const optionalSaved=await save(optional);assert.equal(optionalSaved.data.rowNumber,4);assert.equal(optionalSaved.data.savedRow.Item,"Fence");
     assert.equal((await save({ ...standard, __rowNumber: 3, Rate: 120 })).data.created, false);
     const admin = await request({ method: "GET", query: { action: "getAdminTable", table: "rates", user: "admin" } });
     assert.deepEqual(admin.data.rows.map(row => [row.__rowNumber, row.Item, row.Rate]), [[3, "Turf", 120], [4, "Fence", 200]]);

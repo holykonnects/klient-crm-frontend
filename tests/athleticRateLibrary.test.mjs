@@ -212,3 +212,26 @@ test('football field standard and non-standard rates use separate geometry and s
   assert.equal(buildAthleticDefaultRows(library, selected, { area: 2350 })[0].qty, 0);
   assert.equal(buildAthleticDefaultRows(library, config, context).some(row => row.libraryRowNumber === 33), false);
 });
+
+test('individual standard and optional rates can be selected without enabling the whole equipment scope',async()=>{
+ const {athleticRateSelectionOptions,missingAthleticDefaults,reconcileSelectedAthleticRows,buildAthleticDefaultRows,athleticRateKey}=await import('../src/components/athleticRateLibrary.js');
+ const records=[
+  {__rowNumber:57,'Include Default':'Yes',Scope:'Drainage',System:'ALL',Item:'HDPE Drain Pipe',Unit:'RMT','Qty Driver':'MANUAL',Rate:780},
+  {__rowNumber:58,'Include Default':'Yes',Scope:'Equipment',System:'ALL',Item:'Chair Restoration',Unit:'Each','Qty Driver':'MANUAL',Rate:200},
+  {__rowNumber:59,'Include Default':'No',Scope:'Civil',System:'ALL',Item:'Optional civil line',Unit:'SQM','Qty Driver':'AREA',Rate:50},
+  {__rowNumber:60,'Include Default':'Yes',Scope:'Equipment',System:'ALL',Item:'Other equipment',Unit:'Each','Qty Driver':'MANUAL',Rate:120},
+  {__rowNumber:61,'Include Default':'No',Scope:'Surface',System:'Alternative System',Item:'Wrong system',Unit:'SQM','Qty Driver':'AREA',Rate:50},
+  {__rowNumber:62,'Include Default':'No',Scope:'Football Field',System:'ALL',Item:'Football optional',Unit:'SQM','Qty Driver':'AREA',Rate:200},
+ ];
+ const config={civilWorks:'Yes',drainageWorks:'Yes',trackEquipment:'No',footballField:'No',surfaceSystem:'Full PUR System'};
+ const context={area:6600,perimeter:400,footballArea:6500};const previous=[{libraryKey:'historic',source:'rate-library',libraryItem:'Historic track',rate:123,qty:42,qtyEdited:true}];
+ const defaults=buildAthleticDefaultRows(records,config,context);assert.deepEqual(defaults.map(r=>r.libraryItem),['HDPE Drain Pipe']);
+ const appended=[...previous,...missingAthleticDefaults(previous,defaults)];assert.strictEqual(appended[0],previous[0]);assert.equal(appended[1].qty,1);assert.equal(appended[1].rate,780);
+ const options=athleticRateSelectionOptions(records,config,appended);assert(options.some(r=>r.label==='Chair Restoration'));assert(options.some(r=>r.label==='Optional civil line'));assert(!options.some(r=>r.label==='Wrong system'||r.label==='Football optional'));
+ const selected=[athleticRateKey(records[1]),athleticRateKey(records[2])];const generated=buildAthleticDefaultRows(records,{...config,optionalRateKeys:selected},context);
+ const lines=reconcileSelectedAthleticRows(appended,generated,[],selected);
+ assert.deepEqual(lines.map(r=>[r.libraryItem,r.qty,r.rate]),[['Historic track',42,123],['HDPE Drain Pipe',1,780],['Chair Restoration',1,200],['Optional civil line',6600,50]]);
+ assert.strictEqual(lines[0],previous[0]);assert(!lines.some(r=>r.libraryItem==='Other equipment'));
+ assert.deepEqual(reconcileSelectedAthleticRows(lines,generated,[selected[1]],[selected[0]]).map(r=>r.libraryItem),['Historic track','HDPE Drain Pipe','Chair Restoration']);
+ assert.equal(missingAthleticDefaults(lines,defaults).length,0);
+});

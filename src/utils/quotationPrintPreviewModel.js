@@ -38,6 +38,20 @@ export function printFitFontSize(text, availableWidth, fontPx, { words = false, 
 }
 
 export const quotePaperWidth = layout => layout === 'landscape' ? 1123 : 794;
+// Optional drawing-only block, scaled to the actual unchanged E:L widths and
+// limited to a safe portion of one A4 page. Never crop or stretch the drawing.
+export function quotationDrawingLayout(size, columnWidths = DEFAULT_PRINT_COLUMNS, layout = 'portrait') {
+  const widths = columnWidths.length===8 && columnWidths.every(n=>Number.isFinite(n)&&n>0) ? columnWidths : DEFAULT_PRINT_COLUMNS;
+  const width=widths.reduce((a,b)=>a+b,0);
+  if (!size || !(size.width>0) || !(size.height>0)) return null;
+  const pageWidth=(layout==='landscape'?841.89:595.28)-28.8;
+  const pageHeight=(layout==='landscape'?595.28:841.89)-28.8;
+  const printScale=Math.min(1,pageWidth/(width*.75));
+  const maxHeight=Math.floor(pageHeight/(.75*printScale)*.43);
+  const scale=Math.min((width-16)/size.width,(maxHeight-16)/size.height,2);
+  const fit={width:Math.max(1,Math.floor(size.width*scale)),height:Math.max(1,Math.floor(size.height*scale))};
+  return { ...fit,rowHeight:fit.height+16,totalWidth:width };
+}
 export function printColumnPercentages(columnWidths = []) {
   const w = columnWidths.length === 8 && columnWidths.every(v => Number.isFinite(v) && v > 0)
     ? columnWidths : DEFAULT_PRINT_COLUMNS;

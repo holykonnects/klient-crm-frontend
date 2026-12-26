@@ -137,6 +137,17 @@ export function footballGeometry(config = {}) {
   };
 }
 
+// Editing field dimensions recalculates only geometry-linked saved football
+// quantities. Do not consult the catalogue or refresh rates, drivers, descriptions,
+// units, images, or default membership. Manual quantities remain fixed.
+export function recalculateSavedFootballGeometry(rows = [], context = {}) {
+  return rows.map(row => {
+    if (!isFootballFieldScope(row.scope) || row.qtyEdited || !['AREA', 'AREA_X_FACTOR', 'PERIMETER', 'PERIMETER_X_FACTOR'].includes(clean(row.qtyDriver).toUpperCase())) return row;
+    const qty = athleticQuantity(row.qtyDriver, row.factor, athleticRowContext(row, context));
+    return { ...row, qty, suggestedQty: qty };
+  });
+}
+
 // A saved quote is frozen until the user explicitly requests a scope refresh.
 // Reconcile only football rows, never silently reprice its track or manual lines.
 export function reconcileFootballRows(existingRows, generatedRows, excludedKeys, context) {
@@ -178,8 +189,50 @@ export function athleticRateScopeApplies(row, config = {}) {
   return !system || system === 'all' || system === normalized(config.surfaceSystem);
 }
 
+// Explicitly adding one rate is independent of the bulk Civil, Drainage,
+// Track Equipment and Installation switches. Surface systems are mutually
+// exclusive; football still requires the independent football geometry.
+export function athleticExplicitRateApplies(row, config = {}) {
+  if (isFootballFieldScope(pick(row,['Scope']))) return enabled(config.footballField);
+  const system=normalized(pick(row,['System']));
+  return !system || system==='all' || system===normalized(config.surfaceSystem);
+}
 export function athleticRateApplies(row, config = {}, index = 0) {
-  return athleticRateScopeApplies(row, config) && (enabled(pick(row, ['Include Default'])) || (config.optionalRateKeys || []).includes(athleticRateKey(row, index)));
+  const selected=(config.optionalRateKeys || []).includes(athleticRateKey(row,index));
+  return (enabled(pick(row,['Include Default']))&&athleticRateScopeApplies(row,config)) ||
+    (selected&&athleticExplicitRateApplies(row,config));
+}
+
+// Keep the original optional-rate helper for the catalogue view. For the
+// quote's individual picker also expose missing standard rows (e.g. one
+// Equipment item while bulk Track Equipment defaults are disabled).
+export function athleticRateSelectionOptions(rateLibrary=[], config={}, rows=[]) {
+  const present=new Set(rows.map(row=>row.libraryKey).filter(Boolean));
+  const selected=new Set(config.optionalRateKeys||[]);
+  const result=new Map();
+  rateLibrary.forEach((row,index)=>{
+    if(!athleticExplicitRateApplies(row,config))return;
+    const key=athleticRateKey(row,index), standard=enabled(pick(row,['Include Default']));
+    if(standard&&present.has(key)&&!selected.has(key))return;
+    if(!result.has(key))result.set(key,{key,label:clean(pick(row,['Item'])),scope:clean(pick(row,['Scope'])),standard});
+  });
+  return [...result.values()];
+}
+
+export function missingAthleticDefaults(existing=[], generated=[], excludedKeys=[]) {
+  const existingKeys=new Set(existing.map(row=>row.libraryKey).filter(Boolean)), excluded=new Set(excludedKeys);
+  const result=[];
+  for(const row of generated){
+    if(!row.libraryKey||existingKeys.has(row.libraryKey)||excluded.has(row.libraryKey))continue;
+    existingKeys.add(row.libraryKey);result.push(row);
+  }
+  return result;
+}
+
+export function reconcileSelectedAthleticRows(current=[], generated=[], removedKeys=[], selectedKeys=[]) {
+  const removed=new Set(removedKeys),selected=new Set(selectedKeys);
+  const kept=current.filter(row=>!removed.has(row.libraryKey));
+  return [...kept,...missingAthleticDefaults(kept,generated.filter(row=>selected.has(row.libraryKey)))];
 }
 
 export function athleticOptionalRates(rateLibrary = [], config = {}) {

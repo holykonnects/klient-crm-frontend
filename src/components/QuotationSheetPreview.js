@@ -12,7 +12,7 @@ import { isExportableQuotationRow } from './athleticRateLibrary';
 import { quotationGeneratedByEmail, quotationContactLine } from '../utils/quotationAuthor';
 import { formatQuotationQuantity } from '../utils/quotationQuantity';
 import { quotationImageDisplay } from '../utils/quotationImageDisplay';
-import { quotationDrawingLayout, printColumnPercentages, printPreviewModel, printMoney, printTitle, printFitFontSize, quotePaperWidth, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT } from '../utils/quotationPrintPreviewModel';
+import { quotationDrawingLayout, adjustedQuotationPrintColumns, printColumnPercentages, printPreviewModel, printMoney, printTitle, printFitFontSize, quotePaperWidth, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COMPANY_LINES, QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT } from '../utils/quotationPrintPreviewModel';
 import './quotation-print-preview.css';
 
 function displayDate(value) {
@@ -165,7 +165,7 @@ function PrintPhoto({ src, label }) {
 function PrintDrawing({drawing,template,layout,innerWidth}) {
   const [size,setSize]=useState(null),[failed,setFailed]=useState(false);
   const src=quotationImageDisplay(drawing);
-  const frame=quotationDrawingLayout(size,template?.columnWidths,layout);
+  const frame=quotationDrawingLayout(size,adjustedQuotationPrintColumns(template?.columnWidths),layout);
   const scale=frame?innerWidth/frame.totalWidth:1;
   return <tr className="quote-print-drawing"><td colSpan={7} aria-label="Quotation drawing">
     {failed||!src?<span className="quote-print-photo-error">Drawing unavailable. Replace the drawing before exporting.</span>:
@@ -186,7 +186,7 @@ function PrintItems({ items, fit }) {
       return <React.Fragment key={`${item.itemCode || item.itemLabel}-${index}`}>
         <tr className="quote-print-item">
           <td rowSpan={span} className="quote-print-item-number quote-print-atomic" style={fit(item.serial, 0)}>{item.serial}</td>
-          <td rowSpan={span} className="quote-print-item-name">{item.itemLabel}</td>
+          <td rowSpan={span} className="quote-print-item-name" style={fit(item.itemLabel, 1, true)}>{item.itemLabel}</td>
           {photo ? <PrintPhoto key={item.previewImage} src={item.previewImage} label={item.itemLabel} /> : details}
           <td rowSpan={span} className="quote-print-item-unit">{item.unit || ''}</td>
           <td rowSpan={span} className="quote-print-item-qty quote-print-atomic" style={fit(formatQuotationQuantity(item.qty), 4)}>{formatQuotationQuantity(item.qty)}</td>

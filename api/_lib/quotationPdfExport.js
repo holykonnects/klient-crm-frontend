@@ -13,7 +13,7 @@ import { downloadQuotationImage, quotationImageReference } from "./quotationImag
 import { quotationChargeAmount, quotationCommercialLabel, quotationCommercialSummary, quotationPrintableCommercial } from "../../src/utils/quotationCommercials.js";
 import { quotationPercent } from "../../src/utils/quotationPercent.js";
 import { quotationOutputRows } from "../../src/utils/quotationOutput.js";
-import { QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COLUMNS, printPreviewModel, printMoney, printFitFontSize } from "../../src/utils/quotationPrintPreviewModel.js";
+import { QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT, PRINT_COLUMN_LABELS, adjustedQuotationPrintColumns, printPreviewModel, printMoney, printFitFontSize } from "../../src/utils/quotationPrintPreviewModel.js";
 import { quotationGeneratedByEmail, quotationContactLine } from "../../src/utils/quotationAuthor.js";
 import { quotationSignoffText } from "./quotationSignoff.js";
 import { createQuotationExportReceipt, readQuotationExportReceipt } from "./quotationExportReceipt.js";
@@ -544,8 +544,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
   const grids = template?.data || [];
   const itemGrid = grids.find(grid => grid.startRow === ITEMS_START_ROW - 1 && grid.startColumn === 4) || grids[0];
   const measuredColumns = (itemGrid?.columnMetadata || []).map(column => column.pixelSize);
-  const columnWidths = measuredColumns.length === 8 && measuredColumns.every(width => Number.isFinite(width) && width > 0)
-    ? measuredColumns : DEFAULT_PRINT_COLUMNS;
+  const columnWidths = adjustedQuotationPrintColumns(measuredColumns);
   const originalRowHeights = new Map(grids.flatMap(grid => (grid.rowMetadata || []).map((row, i) =>
     [(grid.startRow || 0) + i + 1, Number(row.pixelSize) || 0])));
   if (!sheet) throw new Error(`${TEMPLATE_SHEET} was not found in the editable quotation copy`);
@@ -554,7 +553,10 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     body: JSON.stringify({ requests: [{ updateSpreadsheetProperties: {
       properties: { importFunctionsExternalUrlAccessAllowed: true },
       fields: "importFunctionsExternalUrlAccessAllowed",
-    } }] }),
+    } }, ...[1,3].map(index => ({updateDimensionProperties:{
+      range:{sheetId:sheet.sheetId,dimension:"COLUMNS",startIndex:4+index,endIndex:5+index},
+      properties:{pixelSize:columnWidths[index]},fields:"pixelSize"
+    }}))] }),
   }, auth);
   const items = templateItems(payload);
   if (items.length > ITEMS_END_ROW - ITEMS_START_ROW + 1) throw new Error("The editable quotation template supports 53 line items. Split the quotation before export; no items were discarded.");
@@ -798,6 +800,7 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
         cell:{userEnteredFormat:{numberFormat:{type:"NUMBER",pattern:"0"}}},fields:"userEnteredFormat.numberFormat"
       }});
       numericCells.push(
+        fittedCell(rowIndex + 1, 5, item.displayItem || item.libraryItem || item.itemCode, columnWidths[1], true, 1, kind === "photo" ? 2 : 1),
         fittedCell(rowIndex + 1, 4, String(printRows[index].serial), columnWidths[0], false, 1, kind === "photo" ? 2 : 1),
         fittedCell(rowIndex + 1, 9, formatQuotationQuantity(item.qty), columnWidths[5], false, 1, kind === "photo" ? 2 : 1),
         fittedCell(rowIndex + 1, 10, printMoney(rate), columnWidths[6], false, 1, kind === "photo" ? 2 : 1),

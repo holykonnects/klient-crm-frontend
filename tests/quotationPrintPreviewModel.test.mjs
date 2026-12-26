@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { printPreviewModel, printColumnPercentages, printImageUrl, printTitle, quotePaperWidth } from '../src/utils/quotationPrintPreviewModel.js';
+import { printPreviewModel, adjustedQuotationPrintColumns, printColumnPercentages, printImageUrl, printTitle, quotePaperWidth } from '../src/utils/quotationPrintPreviewModel.js';
 import { templateItems, templateCommercials } from '../api/_lib/quotationPdfExport.js';
 import { getQuotationPrintTemplate } from '../api/_lib/quotationPrintTemplate.js';
 import quotationHandler from '../api/_handlers/quotations.js';
@@ -8,7 +8,9 @@ import quotationHandler from '../api/_handlers/quotations.js';
 test('live print grid combines only the original image and description widths',()=>{
  const widths=[40,100,140,360,40,45,80,80], p=printColumnPercentages(widths);
  assert.equal(p.length,7);
- assert.equal(p[2],500/885*100);
+ assert.deepEqual(adjustedQuotationPrintColumns(widths),[40,102,140,362,40,45,80,80]);
+ assert.deepEqual(widths,[40,100,140,360,40,45,80,80]);
+ assert.equal(p[2],502/889*100);
  assert.ok(Math.abs(p.reduce((a,b)=>a+b,0)-100)<1e-9);
  assert.equal(quotePaperWidth('portrait'),794);
  assert.equal(quotePaperWidth('landscape'),1123);

@@ -891,18 +891,50 @@ export async function assembleNativeQuotationPages(pageRanges, renderRange) {
     const second={start:midpoint,end:range.end,breaks:cuts.filter(c=>c>midpoint)};
     return [...await render(first),...await render(second)];
   };
-  // Bounded concurrency avoids flooding Google Sheets with export requests.
-  for(let i=0;i<pageRanges.length;i+=3){
-    const groups=await Promise.all(pageRanges.slice(i,i+3).map(render));
-    for(const part of groups.flat()){
+  // Google applies an export-specific throttle. Never dispatch overlapping
+  // ranges: a single quotation should not produce a burst of export requests.
+  for(const range of pageRanges){
+    for(const part of await render(range)){
       const [page]=await combined.copyPages(part,[0]);combined.addPage(page);
     }
   }
   return Buffer.from(await combined.save());
 }
 
+export function quotationRetryAfterMs(value, now=Date.now()){
+  const raw=String(value||"").trim();
+  const seconds=Number(raw);
+  if(raw && Number.isFinite(seconds)&&seconds>=0)return Math.ceil(seconds*1000);
+  const date=Date.parse(raw);
+  return Number.isFinite(date)?Math.max(0,date-now):0;
+}
+
+export function createThrottledQuotationRenderer({fetcher=fetch,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),spacingMs=2200,maxInlineWaitMs=8000}={}){
+  let requested=false;
+  return async (url,token)=>{
+    if(requested)await sleep(spacingMs);
+    requested=true;
+    let response=await fetcher(url,{headers:{Authorization:`Bearer ${token}`}});
+    for(let attempt=0;[429,503].includes(response.status)&&attempt<2;attempt++){
+      const delay=Math.max(3000*2**attempt,quotationRetryAfterMs(response.headers?.get?.("Retry-After")));
+      if(delay>maxInlineWaitMs)break;
+      await sleep(delay);
+      response=await fetcher(url,{headers:{Authorization:`Bearer ${token}`}});
+    }
+    if([429,503].includes(response.status)){
+      // This failure occurs before any PDF upload. The caller may resume the
+      // signed prepared copy safely, but must not retry an ambiguous upload.
+      const wait=Math.max(30000,quotationRetryAfterMs(response.headers?.get?.("Retry-After")));
+      throw Object.assign(new Error("Google is temporarily limiting PDF exports. Your prepared working quote is saved. Retry the PDF after the cooldown; no new working copy is needed."),{status:429,code:"QUOTE_PDF_RATE_LIMITED",retryAfterMs:wait});
+    }
+    if(!response.ok)throw new Error(`New Template PDF export failed (${response.status})`);
+    return Buffer.from(await response.arrayBuffer());
+  };
+}
+
 async function exportNewTemplatePdf(spreadsheetId, sheetId, auth, layout, extraRows = 0, pageRanges = []) {
   const token = await getAccessToken(auth);
+  const throttled=createThrottledQuotationRenderer();
   const renderRange=async range=>{
     const params = new URLSearchParams({
       format:"pdf",gid:String(sheetId),range: range ? `E${range.start}:L${range.end}` : `E2:L${110 + extraRows}`, size: "A4",
@@ -911,13 +943,7 @@ async function exportNewTemplatePdf(spreadsheetId, sheetId, auth, layout, extraR
       top_margin: "0.2", bottom_margin: "0.2", left_margin: "0.2", right_margin: "0.2",
     });
     const url=`https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?${params}`;
-    let response=await fetch(url,{headers:{Authorization:`Bearer ${token}`}});
-    if([429,503].includes(response.status)){
-      await new Promise(resolve=>setTimeout(resolve,900));
-      response=await fetch(url,{headers:{Authorization:`Bearer ${token}`}});
-    }
-    if(!response.ok)throw new Error(`New Template PDF export failed (${response.status})`);
-    return Buffer.from(await response.arrayBuffer());
+    return throttled(url,token);
   };
   return pageRanges.length?assembleNativeQuotationPages(pageRanges,renderRange):renderRange(null);
 }

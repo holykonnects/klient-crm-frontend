@@ -277,7 +277,7 @@ test("native page assembly preserves order and splits only between safe blocks",
  const pdf=await PDFDocument.load(result);
  assert.equal(pdf.getPageCount(),3);
  assert.ok(pdf.getPages().every(p=>p.getWidth()===595&&p.getHeight()===842));
- assert.deepEqual(calls.slice(0,2),[[2,20],[21,40]]);
+ assert.deepEqual(calls,[[2,20],[2,11],[12,20],[21,40]]);
  assert.ok(calls.some(([a,b])=>a===2&&b===11)&&calls.some(([a,b])=>a===12&&b===20));
  await assert.rejects(assembleNativeQuotationPages([{start:2,end:20,breaks:[]}],render),/exceeds a printable page/);
 });

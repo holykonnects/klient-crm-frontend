@@ -407,3 +407,41 @@ test('saved athletic quote adds new defaults and any individually selected libra
   expect((await save()).map(r=>r.rate)).toEqual([321,780,200,50]);
  }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
 });
+
+test('an unchanged saved quote opens its existing PDF instead of invoking the exporter; edited quantity offers regeneration', async()=>{
+ global.IS_REACT_ACT_ENVIRONMENT=true;
+ const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+ const oldFetch=global.fetch;let stored=null;const calls=[];
+ const open=jest.spyOn(window,'open').mockImplementation(()=>null);
+ const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+ const row={category:'Football',subCategory:'Posts',itemCode:'GP',qty:3,rate:999,unit:'Pair',desc:'Historical specification'};
+ global.fetch=jest.fn(async(url,options)=>{
+  if(url.includes('getCatalog'))return response({ok:true,data:catalogue});
+  if(url.includes('getLeadsForUser'))return response({ok:true,leads:[]});
+  if(url.includes('listQuotes'))return response({ok:true,quotes:stored?[{quoteId:'Q-PDF',revision:1,quoteType:'standard',title:'Existing PDF',pdfUrl:'https://example.test/existing.pdf'}]:[]});
+  if(url.includes('getQuote'))return response({ok:true,quote:{quoteId:'Q-PDF',revision:1,quoteType:'standard',title:'Existing PDF',pdfUrl:'https://example.test/existing.pdf',payload:stored}});
+  if(options?.body){
+   const body=JSON.parse(options.body);calls.push(body.action);
+   if(body.action==='saveQuote'){stored=body.quote.payload;return response({ok:true,quote:{quoteId:'Q-PDF',revision:1}});}
+  }
+  return response({ok:true});
+ });
+ const btn=label=>[...host.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+ try{
+  await act(async()=>{root.render(<MemoryRouter initialEntries={[{pathname:'/quotation-builder',state:{assistantQuoteDraft:{clientName:'Existing PDF',rows:[row]}}}]}><QuotationBuilder/></MemoryRouter>);await tick();await tick();});
+  await act(async()=>{btn('Save Draft').click();await tick();});
+  await act(async()=>{btn('Saved Quotes').click();await tick();});
+  await act(async()=>{document.querySelector('button[aria-label="Open for editing"]').click();await tick();await tick();});
+  expect(btn('Open PDF')).toBeTruthy();
+  expect(btn('Regenerate PDF')).toBeTruthy();
+  await act(async()=>btn('Open PDF').click());
+  expect(open).toHaveBeenCalledWith('https://example.test/existing.pdf','_blank','noopener,noreferrer');
+  expect(calls).not.toContain('startPdfExport');
+  const line=host.querySelector('section[aria-label="Quotation line 1"]');
+  const label=[...line.querySelectorAll('label')].find(l=>l.textContent.trim()==='Quantity');
+  await act(async()=>{const input=document.getElementById(label.htmlFor);const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;set.call(input,'4');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  expect(btn('Open PDF')).toBeFalsy();
+  expect(btn('Open Previous PDF')).toBeTruthy();
+  expect(btn('Export PDF')).toBeTruthy();
+ }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;open.mockRestore();delete global.IS_REACT_ACT_ENVIRONMENT;}
+});

@@ -76,3 +76,44 @@ test('504 and non-JSON platform errors produce actionable messages', async () =>
   const response = await readQuotationResponse(new Response(JSON.stringify({ ok: false, error: 'Image access denied' }), { status: 500 }));
   assert.equal(response.error, 'Image access denied');
 });
+
+test('paced native renderer honors Retry-After and returns actionable quota errors before upload',async()=>{
+ const {createThrottledQuotationRenderer,quotationRetryAfterMs}=await import('../api/_lib/quotationPdfExport.js');
+ assert.equal(quotationRetryAfterMs("4"),4000);
+ assert.equal(quotationRetryAfterMs("Thu, 01 Jan 1970 00:00:05 GMT",1000),4000);
+ const calls=[],sleeps=[];
+ const response=(status,header)=>({status,ok:status===200,headers:{get:()=>header},arrayBuffer:async()=>Buffer.from('%PDF')});
+ const sequence=[response(429,"5"),response(200),response(200),response(429,"40")];
+ const render=createThrottledQuotationRenderer({fetcher:async url=>{calls.push(url);return sequence.shift();},sleep:async ms=>sleeps.push(ms)});
+ assert.equal((await render('first','t')).toString(),'%PDF');
+ assert.equal((await render('second','t')).toString(),'%PDF');
+ await assert.rejects(render('third','t'),e=>e.status===429&&e.code==='QUOTE_PDF_RATE_LIMITED'&&e.retryAfterMs===40000);
+ assert.deepEqual(calls,['first','first','second','third']);
+ assert.deepEqual(sleeps,[5000,2200,2200]);
+});
+
+test('429 keeps the prepared copy and a retry skips both copying and populating',async()=>{
+ const calls=[],prepared={items:[],meta:{quotationTitle:'Test'}};
+ let checkpoint;
+ const request=async body=>{
+  calls.push(body.action);
+  if(body.action==='startPdfExport')return {ok:true,payload:prepared,exportToken:'start'};
+  if(body.action==='preparePdfExport')return {ok:true,exportToken:'prepared',workingCopyUrl:'https://example.test/work'};
+  if(calls.filter(c=>c==='finishPdfExport').length===1)return {ok:false,error:'Google quota',code:'QUOTE_PDF_RATE_LIMITED',retryAfterMs:30000};
+  assert.equal(body.exportToken,'prepared');return {ok:true,pdfUrl:'https://example.test/pdf',exportToken:'finished'};
+ };
+ await assert.rejects(runQuotationPdfExport({},'review',request,()=>{},{onRateLimited:value=>checkpoint=value}),/Google quota/);
+ assert.equal(checkpoint.workingCopyUrl,'https://example.test/work');
+ const result=await runQuotationPdfExport({},'review',request,()=>{},{resume:checkpoint});
+ assert.equal(result.pdfUrl,'https://example.test/pdf');
+ assert.deepEqual(calls,['startPdfExport','preparePdfExport','finishPdfExport','finishPdfExport']);
+});
+
+test('PDF availability distinguishes printed content from builder-only edit state', async()=>{
+ const {quotationPdfSignature,sameQuotationPdf}=await import('../src/utils/quotationPdfAvailability.js');
+ const base={quoteType:'athletic',quoteId:'Q1',meta:{quotationTitle:'Track',layout:'portrait'},items:[{displayItem:'Full PUR',qty:5737,rate:6900,descHtml:'<p>Specification</p>',unit:'SQM'}],pricing:{equipmentGstPct:18},builderState:{rows:[]}};
+ assert.equal(sameQuotationPdf(base,{...base,builderState:{rows:[{expanded:true}]},engineVersion:'another'}),true);
+ for(const update of [{...base,items:[{...base.items[0],qty:5738}]},{...base,items:[{...base.items[0],descHtml:'<p>Changed</p>'}]},{...base,meta:{...base.meta,layout:'landscape'}},{...base,meta:{...base.meta,drawing:{imageUrl:'https://example.test/drawing.png'}}}]){
+  assert.notEqual(quotationPdfSignature(base),quotationPdfSignature(update));
+ }
+});

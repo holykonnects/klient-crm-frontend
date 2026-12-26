@@ -34,12 +34,12 @@ export default function QuotationDraftsDialog({ open, drafts, loading, listError
             <TableBody>{!loading && !listError && !filtered.length && <TableRow><TableCell colSpan={9} align="center" sx={{ py: 3 }}>{search ? 'No quotations match your search.' : 'No saved quotations found.'}</TableCell></TableRow>}{filtered.map((draft) => <TableRow key={draft.quoteId} hover>
               <TableCell sx={{ whiteSpace: 'nowrap' }}>{draft.updatedAt}</TableCell><TableCell>{draft.quotationNo || '-'}</TableCell>
               <TableCell>{draft.title || '-'}</TableCell><TableCell>{draft.clientName || '-'}</TableCell>
-              <TableCell>{draft.projectName || '-'}</TableCell><TableCell>{draft.status || 'Draft'}</TableCell>
+              <TableCell>{draft.projectName || '-'}</TableCell><TableCell>{draft.status || 'Draft'}{draft.pdfUrl ? ' · PDF available' : draft.previousPdfUrl ? ' · Previous PDF' : ''}</TableCell>
               <TableCell>{draft.revision ? `v${draft.revision}` : '-'}</TableCell><TableCell>{draft.updatedBy || draft.owner || '-'}</TableCell>
               <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                 <Tooltip title="Open for editing"><IconButton aria-label="Open for editing" disabled={loading || Boolean(openingDraftId)} size="small" onClick={() => onOpen(draft)}><EditOutlined fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title="Duplicate"><IconButton aria-label="Duplicate" disabled={loading || Boolean(openingDraftId)} size="small" onClick={() => onDuplicate(draft)}><ContentCopy fontSize="small" /></IconButton></Tooltip>
-                {draft.pdfUrl && <Tooltip title="Open PDF"><IconButton size="small" onClick={() => safeOpen(draft.pdfUrl)}><OpenInNew fontSize="small" /></IconButton></Tooltip>}
+                {(draft.pdfUrl || draft.previousPdfUrl) && <Tooltip title={draft.pdfUrl?"Open PDF":`Open previous PDF (v${draft.previousPdfRevision||'?'})`}><IconButton aria-label={draft.pdfUrl?"Open PDF":"Open previous PDF"} size="small" onClick={() => safeOpen(draft.pdfUrl||draft.previousPdfUrl)}><OpenInNew fontSize="small" /></IconButton></Tooltip>}
                 {draft.workingCopyUrl && <Tooltip title="Open editable quote"><IconButton size="small" onClick={() => safeOpen(draft.workingCopyUrl)}><OpenInNew fontSize="small" /></IconButton></Tooltip>}
               </TableCell>
             </TableRow>)}</TableBody>

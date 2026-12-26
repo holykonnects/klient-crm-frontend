@@ -1,4 +1,5 @@
 import { gzipSync, gunzipSync } from "zlib";
+import { sameQuotationPdf } from "../../src/utils/quotationPdfAvailability.js";
 import { SHEETS } from "./crmConfig.js";
 import {
   appendValues, buildRow, formatTimestamp, getValues, googleFetch,
@@ -40,6 +41,10 @@ function encodePayload(payload) {
   const value = `gz:${gzipSync(JSON.stringify(payload || {})).toString("base64")}`;
   if (value.length > 49000) throw new Error("This quotation is too large for one register cell. Split it into separate quotations.");
   return value;
+}
+
+function matchesPdfPayload(payload,value) {
+  try{return sameQuotationPdf(payload,decodePayload(value));}catch{return false;}
 }
 
 function decodePayload(value) {
@@ -169,6 +174,8 @@ export async function listSavedQuotes(user) {
   [...rows].reverse().forEach((row) => {
     const id = clean(row["Quote ID"]);
     if (id && !latest.has(id)) latest.set(id, summary(row));
+    else if(id && clean(row["PDF URL"]) && !latest.get(id).pdfUrl && !latest.get(id).previousPdfUrl)
+      Object.assign(latest.get(id),{previousPdfUrl:clean(row["PDF URL"]),previousPdfRevision:Number(row.Revision)});
   });
   return { ok: true, quotes: [...latest.values()] };
 }
@@ -189,7 +196,21 @@ export async function getSavedQuote(user, quoteId, requestedRevision) {
   if (clean(selected[0]) !== clean(row["Quote ID"]) || Number(selected[1]) !== Number(row.Revision) || normalized(selected[8]) !== normalized(row.Owner)) {
     throw Object.assign(new Error("The quotation register changed. Refresh saved quotes and try again."), { status: 409 });
   }
-  return { ok: true, quote: { ...summary(row), payload: decodePayload(selected[9]) } };
+  const payload=decodePayload(selected[9]), result={...summary(row),payload};
+  if(!result.pdfUrl){
+    const previous=matches.filter(entry=>Number(entry.Revision)<Number(row.Revision)&&clean(entry["PDF URL"])).at(-1);
+    if(previous){
+      const old=(await getValues(spreadsheetId,sheetName,`A${previous.__sheetRow}:J${previous.__sheetRow}`,auth))[0]||[];
+      if(clean(old[0])===clean(row["Quote ID"])&&Number(old[1])===Number(previous.Revision)&&normalized(old[8])===normalized(row.Owner)){
+        result.previousPdfUrl=clean(previous["PDF URL"]);result.previousPdfRevision=Number(previous.Revision);
+        if(matchesPdfPayload(payload,old[9])){
+          result.pdfUrl=result.previousPdfUrl;
+          result.workingCopyUrl=clean(previous["Working Copy URL"])||result.workingCopyUrl;
+        }
+      }
+    }
+  }
+  return {ok:true,quote:result};
 }
 
 export async function saveQuoteRevision(user, submitted = {}, engineVersion = "quotation-v1") {
@@ -204,6 +225,8 @@ export async function saveQuoteRevision(user, submitted = {}, engineVersion = "q
   const revision = existing.reduce((max, row) => Math.max(max, Number(row.Revision) || 0), 0) + 1;
   const payload = submitted.payload || {};
   const meta = payload.meta || {};
+  const priorPdf=existing.filter(row=>clean(row["PDF URL"])).at(-1);
+  const reusable=priorPdf && matchesPdfPayload(payload,priorPdf.Payload);
   const now = formatTimestamp();
   const record = {
     "Quote ID": quoteId,
@@ -216,8 +239,8 @@ export async function saveQuoteRevision(user, submitted = {}, engineVersion = "q
     "Project Name": clean(meta.projectName),
     Owner: clean(existing[0]?.Owner) || identity.username,
     Payload: encodePayload(payload),
-    "PDF URL": clean(submitted.pdfUrl),
-    "Working Copy URL": clean(submitted.workingCopyUrl),
+    "PDF URL": clean(submitted.pdfUrl) || (reusable?clean(priorPdf["PDF URL"]):""),
+    "Working Copy URL": clean(submitted.workingCopyUrl) || (reusable?clean(priorPdf["Working Copy URL"]):""),
     "Created At": clean(existing[0]?.["Created At"]) || now,
     "Updated At": now,
     "Updated By": identity.name,

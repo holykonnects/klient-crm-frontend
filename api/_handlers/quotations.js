@@ -550,6 +550,10 @@ export default async function handler(req, res) {
     }
     return res.status(405).json({ ok: false, error: "Method Not Allowed" });
   } catch (err) {
+    if(err.code==="QUOTE_PDF_RATE_LIMITED"){
+      res.setHeader?.("Retry-After",String(Math.ceil(err.retryAfterMs/1000)));
+      return res.status(429).json({ok:false,error:err.message,code:err.code,retryAfterMs:err.retryAfterMs});
+    }
     return res.status(err.status || 500).json({ ok: false, error: err.message || String(err) });
   }
 }

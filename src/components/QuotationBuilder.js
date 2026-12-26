@@ -61,6 +61,7 @@ import { quotationChargeAmount, quotationCommercialSummary } from '../utils/quot
 import { allItemsChargeValue, applyQuotationCommercialPricing, applyQuotationCommercialSettings, quotationOutputRows } from '../utils/quotationOutput';
 import { applyAthleticVolume, athleticCalculationLabel, updateAthleticCalculation } from './athleticRateLibrary';
 import { readQuotationResponse, runQuotationPdfExport, fetchQuotationCatalogue } from '../utils/quotationRequest';
+import { quotationPdfSignature } from '../utils/quotationPdfAvailability';
 import { refreshQuotationAuthor, quotationContactEmail } from '../utils/quotationAuthor';
 import { quotePaperWidth } from '../utils/quotationPrintPreviewModel';
 import { quotationQuantityInput } from '../utils/quotationQuantity';
@@ -271,6 +272,8 @@ function QuotationBuilderContent() {
   const [draftFeedback, setDraftFeedback] = useState(null);
   const [exportStage, setExportStage] = useState('');
   const [lastExport, setLastExport] = useState(null);
+  const pendingPdfExportRef=useRef(null);
+  const [pendingPdfExport,setPendingPdfExport]=useState(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [athletic, setAthletic] = useState({ ...INITIAL_ATHLETIC });
@@ -325,7 +328,7 @@ function QuotationBuilderContent() {
     });
     setStandardRows(prepared);
     setMeta(current => ({ ...current, clientName: String(draft.clientName || '').slice(0, 200), projectName: '', quotationTitle: '', quotationNo: '', clientEmail: '', clientBillingAddress: '', clientGstNumber: '', leadId: '', leadSourceName: '', leadSourceEmail: '', leadAttached: false, preparedBy: '', preparedByEdited: false, notes: '', tcType: 'Equipment', drawing: null }));
-    setAttachLead('');setActiveQuoteId('');setLastExport(null);setTermsByType({});setCommercialSettings({});
+    setAttachLead('');setActiveQuoteId('');setLastExport(null);pendingPdfExportRef.current=null;setPendingPdfExport(null);setTermsByType({});setCommercialSettings({});
     setPricing({ ...INITIAL_QUOTE_PRICING });
     setDraftFeedback({severity:prepared.length===requested.length&&prepared.every(r=>r.rate!==''&&r.unit)?'info':'warning',
       text:prepared.length===requested.length?'Assistant draft. Review catalogue items, rate and unit before saving. Not saved or linked to a lead yet.':'Some selected items are no longer in Equipment BD. Review the remaining draft before saving.'});
@@ -794,6 +797,8 @@ function QuotationBuilderContent() {
       clientName: meta.clientName,
       projectName: meta.projectName,
       status,
+      pdfUrl:pdfUrl || (lastExport?.signature===quotationPdfSignature(payload)?lastExport.url||'':''),
+      workingCopyUrl:workingCopyUrl || (lastExport?.signature===quotationPdfSignature(payload)?lastExport.workingCopyUrl||'':''),
       payload,
     };
     try {
@@ -812,6 +817,7 @@ function QuotationBuilderContent() {
         throw error;
       }
       const saved = { ...result.quote, payload };
+      if(saved.pdfUrl&&isHttpUrl(saved.pdfUrl))setLastExport(current=>({...current,url:saved.pdfUrl,workingCopyUrl:saved.workingCopyUrl||current?.workingCopyUrl,name:saved.title||current?.name,signature:quotationPdfSignature(payload)}));
       setSavedDrafts(current => [saved, ...current.filter(draft => draft.quoteId !== saved.quoteId)]);
       setActiveQuoteId(saved.quoteId);
       return saved;
@@ -843,10 +849,12 @@ function QuotationBuilderContent() {
     setDraftOpenError('');
     try {
       let payload = record.payload;
+      let loadedRecord=record;
       if (!payload) {
         const result = await fetchJSON(`${QUOTATION_API_URL}?action=getQuote&user=${encodeURIComponent(user?.username || '')}&quoteId=${encodeURIComponent(record.quoteId)}&revision=${encodeURIComponent(record.revision || '')}`, { cache: 'no-store' });
         if (!result.ok) throw new Error(result.error || 'Saved quote could not be opened');
         payload = result.quote?.payload;
+        loadedRecord={...record,...result.quote};
       }
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('The selected quotation did not contain saved details.');
       const draftMeta = payload.meta || {};
@@ -890,8 +898,10 @@ function QuotationBuilderContent() {
       }
       setActiveQuoteId(duplicate ? '' : record.quoteId);
       if (duplicate) setMeta(current => ({ ...current, quotationNo: '', quotationTitle: current.quotationTitle ? `${current.quotationTitle} copy` : '' }));
-      setLastExport(!duplicate && (record.pdfUrl || record.workingCopyUrl) ? {
-        url: record.pdfUrl || '', workingCopyUrl: record.workingCopyUrl || '', name: record.title || ''
+      pendingPdfExportRef.current=null;setPendingPdfExport(null);
+      setLastExport(!duplicate && (loadedRecord.pdfUrl || loadedRecord.previousPdfUrl || loadedRecord.workingCopyUrl) ? {
+        url: loadedRecord.pdfUrl || loadedRecord.previousPdfUrl || '', workingCopyUrl: loadedRecord.workingCopyUrl || '', name: loadedRecord.title || '',
+        signature:loadedRecord.pdfUrl?quotationPdfSignature(payload):null
       } : null);
       setDraftFeedback({ severity: 'success', text: duplicate ? 'Saved quotation copied into a new unsaved draft.' : `Saved quotation opened${record.revision ? ' (v' + record.revision + ')' : ''}.` });
       setDraftsOpen(false);
@@ -936,6 +946,9 @@ function QuotationBuilderContent() {
     }
   };
 
+  const currentPdfSignature=quotationPdfSignature(buildPayload());
+  const matchingPdf=Boolean(lastExport && isHttpUrl(lastExport.url) && lastExport.signature===currentPdfSignature);
+  const resumablePdf=Boolean(pendingPdfExport && pendingPdfExport.signature===currentPdfSignature && pendingPdfExport.quoteId===activeQuoteId);
   const exportPdf = async () => {
     if (!canUseQuotation) { alert('You do not have access to Quotation Builder.'); return; }
     if (eventIssues.length || footballIssues.length) { alert([...eventIssues, ...footballIssues].join('\n')); return; }
@@ -958,11 +971,26 @@ function QuotationBuilderContent() {
         payload.quoteId = exportQuoteId;
       }
 
+      const signature=quotationPdfSignature(payload);
+      const pending=pendingPdfExportRef.current;
+      const resume=pending?.signature===signature&&pending?.quoteId===exportQuoteId&&pending?.expiresAt>Date.now()?pending:null;
+      if(resume&&resume.retryAt>Date.now()){
+        alert(`Google is cooling down. Retry PDF in ${Math.ceil((resume.retryAt-Date.now())/1000)} seconds. The prepared quote is saved.`);
+        return;
+      }
+      pendingPdfExportRef.current=null;setPendingPdfExport(null);
       const j = await runQuotationPdfExport(payload, user?.username || '', body => fetchJSON(QUOTATION_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-      }), setExportStage);
+      }), setExportStage,{
+        resume,
+        onPrepared:checkpoint=>setLastExport(current=>({...current,workingCopyUrl:checkpoint.workingCopyUrl||current?.workingCopyUrl})),
+        onRateLimited:checkpoint=>{
+          const saved={...checkpoint,signature,quoteId:exportQuoteId,expiresAt:resume?.expiresAt||Date.now()+25*60*1000};
+          pendingPdfExportRef.current=saved;setPendingPdfExport(saved);
+        }
+      });
 
       if (!j.ok) { alert(j.error || 'Export failed'); return; }
       const url = String(j.pdfUrl || '').trim();
@@ -972,7 +1000,8 @@ function QuotationBuilderContent() {
         return;
       }
       safeOpen(url);
-      setLastExport({ url, name: j.pdfFileName, workingCopyUrl: j.workingCopyUrl });
+      setLastExport({ url, name: j.pdfFileName, workingCopyUrl: j.workingCopyUrl, signature });
+      pendingPdfExportRef.current=null;setPendingPdfExport(null);
       await saveDraft({ status: 'Exported', pdfUrl: url, workingCopyUrl: j.workingCopyUrl, quoteId: exportQuoteId });
       if (j.linkWarning) alert(j.linkWarning);
     } catch (e) {
@@ -1034,9 +1063,14 @@ function QuotationBuilderContent() {
               <MenuItem value="standard">Standard Sports / Equipment</MenuItem>
             </Select>
           </FormControl>
-          {lastExport && isHttpUrl(lastExport.url) && (
+          {lastExport && isHttpUrl(lastExport.url) && !matchingPdf && (
             <Button variant="outlined" onClick={() => safeOpen(lastExport.url)} sx={{ borderRadius: 1.5 }}>
-              Open Last PDF
+              Open Previous PDF
+            </Button>
+          )}
+          {matchingPdf && (
+            <Button variant="outlined" onClick={exportPdf} disabled={exporting || savingDraft} sx={{borderRadius:1.5}}>
+              {resumablePdf?'Retry PDF':'Regenerate PDF'}
             </Button>
           )}
           {lastExport && isHttpUrl(lastExport.workingCopyUrl) && (
@@ -1050,9 +1084,9 @@ function QuotationBuilderContent() {
               Export Excel
             </Button>
           )}
-          <Button variant="contained" onClick={exportPdf} disabled={exporting || savingDraft}
+          <Button variant="contained" onClick={matchingPdf?()=>safeOpen(lastExport.url):exportPdf} disabled={exporting || savingDraft}
             sx={{ borderRadius: 1.5, px: 2.5, bgcolor: '#2563eb', '&:hover': { bgcolor: '#1d4ed8' } }}>
-            {exporting ? exportStage || 'Exporting...' : 'Export PDF'}
+            {exporting ? exportStage || 'Exporting...' : matchingPdf ? 'Open PDF' : resumablePdf ? 'Retry PDF' : 'Export PDF'}
           </Button>
         </Box>
       </Box>

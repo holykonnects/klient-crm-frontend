@@ -23,19 +23,32 @@ export async function fetchQuotationCatalogue(api, quoteType, { signal, request 
   return result.data;
 }
 
-export async function runQuotationPdfExport(payload, user, request, onProgress = () => {}) {
+export async function runQuotationPdfExport(payload, user, request, onProgress = () => {}, {resume=null,onPrepared=()=>{},onRateLimited=()=>{}}={}) {
   const step = async (action, token, currentPayload) => {
     const result = await request({ action, user, payload: currentPayload, ...(token ? { exportToken: token } : {}) });
-    if (!result?.ok) throw new Error(result?.error || 'Quotation export failed');
+    if (!result?.ok) throw Object.assign(new Error(result?.error || 'Quotation export failed'),{code:result?.code,retryAfterMs:result?.retryAfterMs});
     return result;
   };
-  onProgress('Preparing files');
-  const started = await step('startPdfExport', null, payload);
-  const canonicalPayload = started.payload;
-  onProgress('Preparing quote');
-  const prepared = await step('preparePdfExport', started.exportToken, canonicalPayload);
+  let canonicalPayload,prepared;
+  if(resume){
+    canonicalPayload=resume.payload;
+    prepared={exportToken:resume.exportToken,workingCopyUrl:resume.workingCopyUrl};
+  }else{
+    onProgress('Preparing files');
+    const started = await step('startPdfExport', null, payload);
+    canonicalPayload = started.payload;
+    onProgress('Preparing quote');
+    prepared = await step('preparePdfExport', started.exportToken, canonicalPayload);
+  }
+  const checkpoint={payload:canonicalPayload,exportToken:prepared.exportToken,workingCopyUrl:prepared.workingCopyUrl};
+  onPrepared(checkpoint);
   onProgress('Generating PDF');
-  const output = await step('finishPdfExport', prepared.exportToken, canonicalPayload);
+  let output;
+  try { output = await step('finishPdfExport', prepared.exportToken, canonicalPayload); }
+  catch(error){
+    if(error.code==='QUOTE_PDF_RATE_LIMITED')onRateLimited({...checkpoint,retryAt:Date.now()+Math.max(30000,error.retryAfterMs||0)});
+    throw error;
+  }
   if (canonicalPayload.attach?.leadDisplay) {
     onProgress('Linking quote');
     try { await step('linkExportedPdf', output.exportToken, canonicalPayload); }

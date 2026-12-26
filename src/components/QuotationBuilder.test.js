@@ -325,3 +325,85 @@ test('resizing a saved football quote preserves its rate, rows and manual quanti
     items=await save();expect(items[1].qty).toBe(1275);expect(items[1].rate).toBe(9000);
   }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
 });
+
+test('quantity and price type normally through blanks and decimals, and selected standard drawing saves with unchanged totals',async()=>{
+ global.IS_REACT_ACT_ENVIRONMENT=true;const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);const oldFetch=global.fetch;
+ const drawing={imageUrl,imagePreviewUrl:'/api/quotations?action=previewUploadedImage&token=sample',imageName:'Standard court plan.png',drawingToken:'sample-drawing-token'};
+ const requests=[];const response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+ global.fetch=jest.fn(async(url,options)=>{
+  if(options?.method==='POST'){const body=JSON.parse(options.body);requests.push(body);if(body.action==='saveQuote')return response({ok:true,quote:{quoteId:body.quote.quoteId,status:'Draft'}});}
+  if(url.includes('getCatalog'))return response({ok:true,data:catalogue});
+  if(url.includes('listQuotationDrawings'))return response({ok:true,drawings:[drawing]});
+  if(url.includes('getLeadsForUser'))return response({ok:true,leads:[]});
+  return response({ok:true,data:{}});
+ });
+ const label=(el,name)=>{const l=[...el.querySelectorAll('label')].find(e=>e.textContent.trim()===name);return l&&document.getElementById(l.htmlFor);};
+ const button=(el,name)=>[...el.querySelectorAll('button')].find(e=>e.textContent.trim()===name);
+ const change=(input,value)=>{Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));};
+ try{
+  await act(async()=>{root.render(<MemoryRouter><QuotationBuilder/></MemoryRouter>);await tick();});
+  await act(async()=>label(host,'Quick add item from Equipment BD').focus());
+  await act(async()=>[...document.querySelectorAll('[role="option"]')].find(n=>n.textContent.includes('Football / Posts')).click());
+  const line=host.querySelector('section[aria-label="Quotation line 1"]'),price=label(line,'Unit price (₹)'),qty=label(line,'Quantity');
+  expect(price.type).toBe('text');expect(price.getAttribute('inputmode')).toBe('decimal');
+  await act(async()=>price.focus());
+  await act(async()=>change(price,''));expect(price.value).toBe('');
+  await act(async()=>change(price,'1'));await act(async()=>change(price,'1.'));expect(price.value).toBe('1.');
+  await act(async()=>change(price,'1,250.50'));expect(price.value).toBe('1250.50');
+  await act(async()=>qty.focus());expect(price.value).toBe('1250.5');
+  await act(async()=>change(qty,''));expect(qty.value).toBe('');
+  await act(async()=>change(qty,'2.'));expect(qty.value).toBe('2.');
+  await act(async()=>change(qty,'2.75'));await act(async()=>qty.blur());expect(qty.value).toBe('2.75');
+  expect(line.textContent).toContain('₹3,439');
+  await act(async()=>{button(host,'Add quotation drawing').click();await tick();});
+  await act(async()=>document.querySelector('[aria-label="Select drawing: Standard court plan.png"]').click());
+  expect(host.querySelector('.quote-print-drawing img').getAttribute('alt')).toBe(drawing.imageName);
+  await act(async()=>{button(host,'Save Draft').click();await tick();});
+  const saved=requests.find(r=>r.action==='saveQuote').quote.payload;expect(saved.meta.drawing).toEqual(drawing);expect(saved.items[0].qty).toBe(2.75);expect(saved.items[0].rateOverride).toBe(1250.5);
+  await act(async()=>button(host,'Remove drawing').click());expect(host.querySelector('.quote-print-drawing')).toBeNull();expect(price.value).toBe('1250.5');expect(qty.value).toBe('2.75');
+ }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;}
+});
+
+test('saved athletic quote adds new defaults and any individually selected library item without repricing historic rows',async()=>{
+ global.IS_REACT_ACT_ENVIRONMENT=true;const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);const oldFetch=global.fetch;
+ const historical={source:'rate-library',libraryKey:'rate-library:2:historictrack',libraryItem:'Historic track',scope:'Civil',unit:'SQM',qty:42,qtyEdited:true,rate:321,desc:'Historic track'};
+ const rates=[
+ {__rowNumber:2,'Include Default':'Yes',Scope:'Civil',System:'ALL',Item:'Historic track',Unit:'SQM','Qty Driver':'AREA',Rate:999},
+ {__rowNumber:57,'Include Default':'Yes',Scope:'Drainage',System:'ALL',Item:'HDPE Drain Pipe',Description:'Drain pipe',Unit:'RMT','Qty Driver':'MANUAL',Rate:780},
+ {__rowNumber:58,'Include Default':'Yes',Scope:'Equipment',System:'ALL',Item:'Chair Restoration',Description:'Restore chairs',Unit:'Each','Qty Driver':'MANUAL',Rate:200},
+ {__rowNumber:59,'Include Default':'No',Scope:'Civil',System:'ALL',Item:'Optional civil line',Description:'Optional line',Unit:'SQM','Qty Driver':'MANUAL',Rate:50},
+ {__rowNumber:60,'Include Default':'Yes',Scope:'Equipment',System:'ALL',Item:'Other equipment',Unit:'Each','Qty Driver':'MANUAL',Rate:120},
+ ];
+ const requests=[],response=data=>({ok:true,status:200,text:async()=>JSON.stringify(data),json:async()=>data});
+ global.fetch=jest.fn(async(url,options)=>{
+  if(options?.method==='POST'){const body=JSON.parse(options.body);requests.push(body);if(body.action==='saveQuote')return response({ok:true,quote:{quoteId:body.quote.quoteId,status:'Draft'}});}
+  if(url.includes('getCatalog'))return response({ok:true,data:{...catalogue,rateLibrary:rates}});
+  if(url.includes('getLeadsForUser'))return response({ok:true,leads:[]});
+  if(url.includes('listQuotes'))return response({ok:true,quotes:[{quoteId:'Q-HISTORY',revision:1,quoteType:'athletic',title:'Saved non-standard quote'}]});
+  if(url.includes('getQuote'))return response({ok:true,quote:{payload:{quoteType:'athletic',meta:{clientName:'Historic client'},athletic:{civilWorks:'Yes',drainageWorks:'Yes',trackEquipment:'No'},items:[historical],builderState:{rows:[historical]}}}});
+  return response({ok:true});
+ });
+ const btn=name=>[...host.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
+ const input=name=>document.getElementById([...host.querySelectorAll('label')].find(l=>l.textContent.trim()===name)?.htmlFor);
+ const save=async()=>{await act(async()=>{btn('Save Draft').click();await tick();});return requests.filter(body=>body.action==='saveQuote').at(-1).quote.payload.items;};
+ try{
+  await act(async()=>{root.render(<MemoryRouter><QuotationBuilder/></MemoryRouter>);await tick();});
+  await act(async()=>{btn('Saved Quotes').click();await tick();});
+  await act(async()=>{document.querySelector('button[aria-label="Open for editing"]').click();await tick();await tick();});
+  expect((await save()).map(r=>[r.displayItem,r.qty,r.rate])).toEqual([['Historic track',42,321]]);
+  await act(async()=>btn('Add missing defaults (1)').click());
+  expect((await save()).map(r=>[r.displayItem,r.qty,r.rate])).toEqual([['Historic track',42,321],['HDPE Drain Pipe',1,780]]);
+  const picker=input('Add rate library items (standard / non-standard)');
+  const change=(target,value)=>{Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(target,value);target.dispatchEvent(new Event('input',{bubbles:true}));};
+  await act(async()=>{picker.focus();change(picker,'Chair Restoration');});
+  const chair=[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.includes('Chair Restoration'));expect(chair).toBeTruthy();
+  await act(async()=>chair.click());
+  await act(async()=>{picker.focus();change(picker,'Optional civil line');});
+  const optional=[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.includes('Optional civil line'));expect(optional).toBeTruthy();
+  await act(async()=>optional.click());
+  const items=await save();expect(items.map(r=>[r.displayItem,r.qty,r.rate])).toEqual([['Historic track',42,321],['HDPE Drain Pipe',1,780],['Chair Restoration',1,200],['Optional civil line',1,50]]);
+  expect(items.some(r=>r.displayItem==='Other equipment')).toBe(false);
+  await act(async()=>{host.querySelector('button[aria-label="Refresh quotation catalogue"]').click();await tick();await tick();});
+  expect((await save()).map(r=>r.rate)).toEqual([321,780,200,50]);
+ }finally{await act(async()=>root.unmount());host.remove();global.fetch=oldFetch;delete global.IS_REACT_ACT_ENVIRONMENT;}
+});

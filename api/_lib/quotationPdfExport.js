@@ -1,3 +1,5 @@
+import { quotationDrawingLayout } from "../../src/utils/quotationPrintPreviewModel.js";
+import { verifiedQuotationDrawing } from "./quotationDrawingLibrary.js";
 import fs from "fs";
 import path from "path";
 import { DRIVE_FOLDERS, SHEETS } from "./crmConfig.js";
@@ -11,7 +13,7 @@ import { downloadQuotationImage, quotationImageReference } from "./quotationImag
 import { quotationChargeAmount, quotationCommercialLabel, quotationCommercialSummary, quotationPrintableCommercial } from "../../src/utils/quotationCommercials.js";
 import { quotationPercent } from "../../src/utils/quotationPercent.js";
 import { quotationOutputRows } from "../../src/utils/quotationOutput.js";
-import { QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COLUMNS, printPreviewModel, printMoney, printTextWidth, printFitFontSize } from "../../src/utils/quotationPrintPreviewModel.js";
+import { QUOTATION_PRINT_FONT_PT, QUOTATION_PRINT_MIN_ATOMIC_PT, PRINT_COLUMN_LABELS, DEFAULT_PRINT_COLUMNS, printPreviewModel, printMoney, printFitFontSize } from "../../src/utils/quotationPrintPreviewModel.js";
 import { quotationGeneratedByEmail, quotationContactLine } from "../../src/utils/quotationAuthor.js";
 import { quotationSignoffText } from "./quotationSignoff.js";
 import { createQuotationExportReceipt, readQuotationExportReceipt } from "./quotationExportReceipt.js";
@@ -335,17 +337,22 @@ export function templatePrintTextSize(columnWidths = [], layout = "portrait") {
   const originalWidth = columnWidths.reduce((sum, width) => sum + width, 0) * .75;
   return Math.max(QUOTATION_PRINT_FONT_PT, Math.round(QUOTATION_PRINT_FONT_PT / Math.min(1, available / originalWidth)));
 }
+// Measured Montserrat bold glyph advances in font units/em (ASCII 32–126).
+// Using the widest of ordinary and bold runs avoids excessive preallocated
+// blank height while leaving a small reserve for kerning and fallback glyphs.
+const MONTSERRAT_ADVANCE = [283,289,437,720,638,877,728,230,357,358,434,599,262,386,262,392,679,392,590,592,689,595,637,620,660,637,262,262,599,599,599,589,1035,766,765,724,826,671,639,771,808,328,541,740,604,955,808,844,732,844,735,638,618,788,746,1163,714,676,671,368,392,368,600,500,600,617,690,591,692,631,387,700,691,301,307,655,301,1049,691,655,690,690,431,531,435,687,598,937,595,598,543,391,309,391,599];
+const templateWordWidth = value => Array.from(String(value)).reduce((sum, char) => sum + (MONTSERRAT_ADVANCE[char.codePointAt(0) - 32] ?? 850) / 1000, 0);
 function templateWrappedLines(text, columnWidth, fontSize) {
   // Google Sheets font sizes are points; row/column dimensions are CSS pixels.
   // Keep a conservative reserve for bold runs, exact padding and PDF wrapping.
   const available = Number.isFinite(columnWidth) && columnWidth > 12 ? columnWidth - 12 : 34 * 9 * .87;
-  const maxEm = Math.max(.5, available / (fontSize * 4 / 3 * 1.10));
+  const maxEm = Math.max(.5, available / (fontSize * 4 / 3 * 1.025));
   return String(text || "").split("\n").reduce((total, paragraph) => {
     let lines = 1, used = 0;
     for (const word of paragraph.trim().split(/\s+/).filter(Boolean)) {
-      let length = printTextWidth(word);
-      if (used && used + .33 + length > maxEm) { lines++; used = 0; }
-      if (used) used += .33;
+      let length = templateWordWidth(word);
+      if (used && used + .283 + length > maxEm) { lines++; used = 0; }
+      if (used) used += .283;
       // Long URLs / codes may have no safe wrapping point; account for them.
       while (length > maxEm) { lines++; length -= maxEm; }
       used += length;
@@ -359,18 +366,18 @@ export function templateFitTextFont(text, width, fontSize, words = false) {
 // Preserve the existing row height unless the common font and wrapped content
 // require more room. Sheets cannot reliably autofit merged text cells.
 export function templateTextRowHeight(cells, fontSize, minimumHeight = 0) {
-  const height = Math.max(fontSize * 1.75, ...cells.map(({ value, width, fittedFontSize }) => {
+  const height = Math.max(fontSize * 1.64, ...cells.map(({ value, width, fittedFontSize }) => {
     const size = fittedFontSize || fontSize;
-    return templateWrappedLines(value, width, size) * size * 1.75;
+    return templateWrappedLines(value, width, size) * size * 1.64;
   }));
   return Math.max(minimumHeight, Math.ceil(14 + height));
 }
-function templateDescriptionLayout(item = {}, columnWidth, fontSize = 10, itemWidth, lineHeight = 1.7, exactText) {
+function templateDescriptionLayout(item = {}, columnWidth, fontSize = 10, itemWidth, lineHeight = 1.64, exactText) {
   const text = exactText ?? templateRichCell(item.descHtml, item.descOverride || item.description || item.desc).userEnteredValue.stringValue;
   const imageHeight = quotationImageReference(item.imageUrl) ? 160 : 60;
   const wrappedLines = templateWrappedLines(text, columnWidth, fontSize);
   const itemLines = templateWrappedLines(item.displayItem || item.libraryItem || item.itemCode || "", itemWidth, fontSize);
-  return { fontSize, height: Math.max(60, imageHeight, Math.ceil(24 + Math.max(wrappedLines, itemLines) * fontSize * Math.max(1.75, lineHeight))), wrappedLines };
+  return { fontSize, height: Math.max(60, imageHeight, Math.ceil(16 + Math.max(wrappedLines, itemLines) * fontSize * Math.max(1.64, lineHeight))), wrappedLines };
 }
 function templateItemRowHeight(item = {}) {
   return templateDescriptionLayout(item).height;
@@ -378,62 +385,140 @@ function templateItemRowHeight(item = {}) {
 
 // Keep photos above descriptions in the original table. Only the primary row
 // carries the identifiers, image (if available), quantity and price.
-export function templateContinuationRows(items, columnWidths, layout, imageDimensions = []) {
-  const fontSize = templatePrintTextSize(columnWidths, layout);
-  const itemWidth = columnWidths[1], descriptionWidth = (columnWidths[2] || 0) + (columnWidths[3] || 0);
+export function templatePageCapacity(columnWidths, layout = "portrait") {
   const totalWidth = columnWidths.reduce((sum, width) => sum + (Number(width) || 0), 0) * .75;
   const pageWidth = (layout === "landscape" ? 841.89 : 595.28) - 28.8;
   const pageHeight = (layout === "landscape" ? 595.28 : 841.89) - 28.8;
   const scale = totalWidth > 0 ? Math.min(1, pageWidth / totalWidth) : 1;
-  const maxHeight = Math.max(320, Math.min(1400, Math.floor(pageHeight / (.75 * scale) * .72)));
-  const rows = [];
-  const imageRowIndices = [];
+  // Keep a small physical reserve. Each planned range prints separately, so
+  // later pages cannot accidentally repeat part of a vertically merged row.
+  return Math.floor((pageHeight - 18) / (.75 * scale));
+}
+
+export function templateContinuationRows(items, columnWidths, layout, imageDimensions = [], { firstPageUsed = 0 } = {}) {
+  const fontSize = templatePrintTextSize(columnWidths, layout);
+  const itemWidth = columnWidths[1], descriptionWidth = (columnWidths[2] || 0) + (columnWidths[3] || 0);
+  const capacity = templatePageCapacity(columnWidths, layout);
+  const rows = [], imageRowIndices = [];
+  let used = firstPageUsed, page = 0;
+  const nextPage = () => { used = 0; page++; };
   items.forEach((item, index) => {
     const rich = templateRichCell(item.descHtml, item.descOverride || item.description || item.desc);
     const text = rich.userEnteredValue.stringValue;
     const hasPhoto = Boolean(quotationImageReference(item.imageUrl));
-    let photoHeight = 0;
-    if (hasPhoto) {
-      // Dedicated photo row spanning both original image and description columns.
-      const fit = fitTemplatePhoto(imageDimensions[index], descriptionWidth, 220, 2);
-      photoHeight = fit ? Math.max(64, fit.height + 12) : 180;
-      imageRowIndices[index] = rows.length;
-      rows.push({ item, originalIndex: index, serial: index + 1, kind: "photo", primary: true,
-        continuation: false, layout: { fontSize, height: photoHeight }, photoFit: fit });
-    }
-    let start = 0;
-    let first = true;
+    const fit = hasPhoto ? fitTemplatePhoto(imageDimensions[index], descriptionWidth, 220, 2) : null;
+    const photoHeight = hasPhoto ? (fit ? Math.max(64, fit.height + 12) : 180) : 0;
+    const layoutFor = (from, to, first) => {
+      const part = text.slice(from, to), rowItem = first ? item : { displayItem: "Continued" };
+      const rowLayout = templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: part, desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.64, part);
+      if (first && !hasPhoto) rowLayout.height = Math.max(rowLayout.height, templateTextRowHeight([
+        {value:item.displayItem || item.libraryItem || item.itemCode, width:itemWidth},
+        {value:item.unit, width:columnWidths[4]},
+      ],fontSize));
+      return rowLayout;
+    };
+    let start = 0, first = true;
     do {
-      const rowItem = first ? item : { displayItem: "Continued" };
-      const fits = end => templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: text.slice(start, end), desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.75, text.slice(start, end)).height <= Math.max(200, maxHeight - (first ? photoHeight : 0));
+      const photo = first ? photoHeight : 0;
+      const whole = layoutFor(start,text.length,first);
+      const remaining = capacity - used - photo;
+      // Keep normal items together; long items can continue into the remaining
+      // space instead of advancing an entire oversized cell to the next page.
+      const minimumFragment = Math.min(whole.height, Math.max(100, Math.ceil(fontSize * 1.64 * 3 + 16)));
+      if (used > 0 && ((whole.height + photo <= capacity && whole.height > remaining && whole.height < capacity * .36) || remaining < minimumFragment)) nextPage();
+      const available = capacity - used - photo;
       let end = text.length;
-      if (end > start && !fits(end)) {
-        let lo = start + 1, hi = end, best = start + 1;
+      if (end > start && layoutFor(start,end,first).height > available) {
+        let lo = start + 1, hi = end, best = start;
         while (lo <= hi) {
           const mid = Math.floor((lo + hi) / 2);
-          if (fits(mid)) { best = mid; lo = mid + 1; } else hi = mid - 1;
+          if (layoutFor(start,mid,first).height <= available) { best = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        if (best <= start) {
+          if (used) { nextPage(); continue; }
+          throw new Error("A quotation item cannot fit within the existing print template.");
         }
         end = best;
-        const boundary = Math.max(text.lastIndexOf("\n", end - 1), text.lastIndexOf(" ", end - 1));
-        if (boundary > start + Math.floor((end - start) * .7)) end = boundary + 1;
-        // Do not split a UTF-16 surrogate pair.
-        if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+        const boundary = Math.max(text.lastIndexOf("\n",end-1), text.lastIndexOf(" ",end-1));
+        if (boundary > start + Math.floor((end-start)*.82)) end = boundary+1;
+        if (end < text.length && /[\uD800-\uDBFF]/.test(text[end-1])) end--;
         if (end <= start) end = best;
       }
+      if (first && hasPhoto) {
+        imageRowIndices[index] = rows.length;
+        rows.push({item, originalIndex:index, serial:index+1, kind:"photo",primary:true,continuation:false,layout:{fontSize,height:photoHeight},photoFit:fit,page});
+        used += photoHeight;
+      }
       const active = rich.textFormatRuns.filter(run => run.startIndex <= start).at(-1);
-      const runs = [
-        ...(active ? [{ startIndex: 0, format: active.format }] : []),
-        ...rich.textFormatRuns.filter(run => run.startIndex > start && run.startIndex < end).map(run => ({startIndex: run.startIndex-start, format:run.format})),
-      ];
-      const part = text.slice(start, end);
-      const descriptionCell = { userEnteredValue: { stringValue: part }, textFormatRuns: part ? runs : [] };
-      const rowLayout = templateDescriptionLayout({ ...rowItem, imageUrl: undefined, descHtml: undefined, descOverride: undefined, description: part, desc: undefined }, descriptionWidth, fontSize, itemWidth, 1.75, part);
-      rows.push({ item: rowItem, originalIndex:index, serial:index+1, kind: first ? "details" : "continuation", primary: first && !hasPhoto, continuation:!first, descriptionCell, layout:rowLayout });
-      first = false;
-      start = end;
-    } while (start < text.length);
+      const runs = [...(active ? [{startIndex:0,format:active.format}] : []),
+        ...rich.textFormatRuns.filter(run=>run.startIndex>start&&run.startIndex<end).map(run=>({startIndex:run.startIndex-start,format:run.format}))];
+      const part=text.slice(start,end);
+      const rowLayout=layoutFor(start,end,first);
+      rows.push({item:first?item:{displayItem:"Continued"},originalIndex:index,serial:index+1,kind:first?"details":"continuation",primary:first&&!hasPhoto,continuation:!first,descriptionCell:{userEnteredValue:{stringValue:part},textFormatRuns:part?runs:[]},layout:rowLayout,page});
+      used += rowLayout.height;
+      first=false;start=end;
+      if(start<text.length) nextPage();
+    } while(start<text.length);
   });
-  return { rows, imageRowIndices, fontSize };
+  return {rows,imageRowIndices,fontSize,capacity};
+}
+
+// Keep the original template rows and merges. Build physical print ranges
+// from the actual height requests, including hidden rows, header, totals,
+// terms, and the merged signoff. Only safe item-block boundaries may split.
+export function templatePageRanges({printRows,capacity,headerEnd,itemEndRow,extraRows,drawingRows,drawingHeight=0,originalRowHeights,requests,footerStart,footerEnd,footerMerges=[]}) {
+  const height=new Map(originalRowHeights),hidden=new Set();
+  for (const op of requests) {
+    const d=op.updateDimensionProperties;
+    if(d?.range?.dimension!=="ROWS") continue;
+    for(let r=d.range.startIndex+1;r<=d.range.endIndex;r++){
+      if(d.fields.includes("pixelSize"))height.set(r,d.properties.pixelSize);
+      if(d.fields.includes("hiddenByUser")){if(d.properties.hiddenByUser)hidden.add(r);else hidden.delete(r);}
+    }
+  }
+  // The drawing was inserted after all base row formatting.
+  const actual=r=>r+(drawingRows&&r>=17?1:0);
+  const size=r=>hidden.has(r)?0:height.get(r)||21;
+  const last=110+extraRows+drawingRows;
+  const blocks=[];
+  for(let r=2;r<=headerEnd;r++)blocks.push({start:actual(r),end:actual(r),height:size(r)});
+  if(drawingRows) blocks.splice(blocks.findIndex(b=>b.start===18),0,{start:17,end:17,height:drawingHeight});
+  let previousPage=0;
+  for(let i=0;i<printRows.length;i++){
+    const p=printRows[i],base=ITEMS_START_ROW+i;
+    let end=base,total=size(base);
+    if(p.kind==="photo"){i++;end++;total+=size(end);}
+    blocks.push({start:actual(base),end:actual(end),height:total,breakBefore:p.page>previousPage});
+    previousPage=p.page;
+  }
+  // Hidden, preformatted unused rows are covered between the adjacent ranges.
+  for(let r=itemEndRow+1;r<footerStart;r++)blocks.push({start:actual(r),end:actual(r),height:size(r)});
+  // Preserve vertical merges in the native signoff but allow a break between
+  // separate bank/signature blocks, including in landscape quotations.
+  for(let r=footerStart;r<=footerEnd;){
+    let end=r;
+    for(let previous=-1;previous!==end;){
+      previous=end;
+      for(const merge of footerMerges){
+        if(merge.startRowIndex+1<=end&&merge.endRowIndex>=r)end=Math.min(footerEnd,Math.max(end,merge.endRowIndex));
+      }
+    }
+    const height=Array.from({length:end-r+1},(_,i)=>size(r+i)).reduce((a,b)=>a+b,0);
+    blocks.push({start:actual(r),end:actual(end),height});
+    r=end+1;
+  }
+  let start=2, used=0, breaks=[];
+  const result=[];
+  for(const block of blocks){
+    if(block.height===0)continue;
+    if(used && (block.breakBefore || used+block.height>capacity)){
+      result.push({start,end:block.start-1,breaks});
+      start=block.start;used=0;breaks=[];
+    }else if(used)breaks.push(block.start);
+    used+=block.height;
+  }
+  result.push({start,end:last,breaks});
+  return result;
 }
 
 async function copyNewTemplate(name) {
@@ -450,9 +535,9 @@ async function copyNewTemplate(name) {
   }
   throw new Error(`Editable New Template copy could not be created: ${errors.at(-1) || "Google Drive access failed"}`);
 }
-async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions = [], read = googleFetch) {
+async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions = [], read = googleFetch, drawingDimensions = null) {
   const geometryQuery = new URLSearchParams({ includeGridData: "true", fields: "sheets(properties(sheetId,title),merges,data(startRow,startColumn,columnMetadata(pixelSize),rowMetadata(pixelSize),rowData(values(userEnteredValue))))" });
-  ["E18:L18", "E3:L17", "E71:L110"].forEach(range => geometryQuery.append("ranges", templateRange(range)));
+  ["E18:L18", "E2:L17", "E71:L110"].forEach(range => geometryQuery.append("ranges", templateRange(range)));
   const metadata = await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?${geometryQuery}`, {}, auth);
   const template = (metadata.sheets || []).find((entry) => entry.properties?.title === TEMPLATE_SHEET);
   const sheet = template?.properties;
@@ -475,7 +560,18 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
   if (items.length > ITEMS_END_ROW - ITEMS_START_ROW + 1) throw new Error("The editable quotation template supports 53 line items. Split the quotation before export; no items were discarded.");
   if (!items.length) throw new Error("Add at least one complete quotation item before exporting");
   const meta = payload.meta || {};
-  const plan = templateContinuationRows(items, columnWidths, meta.layout, imageDimensions);
+  const bodySize=templatePrintTextSize(columnWidths,meta.layout);
+  const totalWidth=columnWidths.reduce((a,b)=>a+b,0), leftWidth=columnWidths[0]+columnWidths[1], rightWidth=totalWidth-leftWidth;
+  const headerHeight=(row,cells)=>templateTextRowHeight(cells,bodySize,originalRowHeights.get(row)||0);
+  const headerWidths=[columnWidths[0],columnWidths[1],columnWidths[2]+columnWidths[3],...columnWidths.slice(4)];
+  const headerLabels=PRINT_COLUMN_LABELS.map((value,index)=>({value,width:headerWidths[index],
+    fittedFontSize:Math.max(Math.ceil(bodySize*QUOTATION_PRINT_MIN_ATOMIC_PT/QUOTATION_PRINT_FONT_PT),templateFitTextFont(value,headerWidths[index],bodySize,true))}));
+  const headerUsed=(originalRowHeights.get(2)||200)+(originalRowHeights.get(15)||21)
+    +Array.from({length:8},(_,i)=>headerHeight(i+3,[{value:i+3===8?quotationContactLine(meta):i+3===10?meta.quotationNo:"",width:totalWidth}])).reduce((a,b)=>a+b,0)
+    +[["To",meta.clientName],["Company Name",meta.projectName||meta.clientName],["Client Billing Address",meta.clientBillingAddress],["Client GST Number",meta.clientGstNumber]].reduce((sum,[label,value],i)=>sum+headerHeight(11+i,[{value:label,width:leftWidth},{value,width:rightWidth}]),0)
+    +headerHeight(16,[{value:safeFileName(meta.quotationTitle||meta.quotationNo||meta.clientName),width:totalWidth}])+headerHeight(17,headerLabels);
+  const drawingFrame=meta.drawing?quotationDrawingLayout(drawingDimensions,columnWidths,meta.layout):null;
+  const plan = templateContinuationRows(items, columnWidths, meta.layout, imageDimensions,{firstPageUsed:headerUsed+(drawingFrame?.rowHeight||0)});
   const printRows = plan.rows;
   // Insert inside the table only if more physical rows are needed, so the
   // original totals, terms, signoff and footer move together without redesign.
@@ -697,6 +793,10 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
     const numericCells = [];
     if (primary) {
       const rate = number(item.rateOverride !== undefined && item.rateOverride !== "" ? item.rateOverride : item.rate);
+      if (Number.isInteger(Number(formatQuotationQuantity(item.qty)))) requests.push({repeatCell:{
+        range:{sheetId:sheet.sheetId,startRowIndex:rowIndex,endRowIndex:rowIndex+(kind==="photo"?2:1),startColumnIndex:9,endColumnIndex:10},
+        cell:{userEnteredFormat:{numberFormat:{type:"NUMBER",pattern:"0"}}},fields:"userEnteredFormat.numberFormat"
+      }});
       numericCells.push(
         fittedCell(rowIndex + 1, 4, String(printRows[index].serial), columnWidths[0], false, 1, kind === "photo" ? 2 : 1),
         fittedCell(rowIndex + 1, 9, formatQuotationQuantity(item.qty), columnWidths[5], false, 1, kind === "photo" ? 2 : 1),
@@ -748,36 +848,98 @@ async function populateNewTemplate(spreadsheetId, auth, payload, imageDimensions
   await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests }),
   }, auth);
-  return { sheetId: sheet.sheetId, imageRowIndices: plan.imageRowIndices, extraRows };
+  let drawingRows=0;
+  if(meta.drawing) {
+    const drawing=verifiedQuotationDrawing(meta.drawing);
+    const frame=quotationDrawingLayout(drawingDimensions,columnWidths,meta.layout);
+    if(!frame) throw new Error("The selected quotation drawing could not be sized. Re-upload a valid PNG or JPEG.");
+    // Insert AFTER building the original layout. Sheets moves the header,
+    // item rows, merges and all existing formulas together automatically.
+    const rowIndex=ITEMS_START_ROW-2;
+    const range={sheetId:sheet.sheetId,startRowIndex:rowIndex,endRowIndex:rowIndex+1,startColumnIndex:4,endColumnIndex:12};
+    const drawingRequests=[
+      {insertDimension:{range:{sheetId:sheet.sheetId,dimension:"ROWS",startIndex:rowIndex,endIndex:rowIndex+1},inheritFromBefore:false}},
+      {mergeCells:{range,mergeType:"MERGE_ALL"}},
+      {updateDimensionProperties:{range:{sheetId:sheet.sheetId,dimension:"ROWS",startIndex:rowIndex,endIndex:rowIndex+1},properties:{pixelSize:frame.rowHeight,hiddenByUser:false},fields:"pixelSize,hiddenByUser"}},
+      {updateCells:{range:{...range,endColumnIndex:5},rows:[{values:[{userEnteredValue:{formulaValue:templateImageFormula(drawing.imageUrl,{fit:frame})},userEnteredFormat:{backgroundColor:{red:1,green:1,blue:1},horizontalAlignment:"CENTER",verticalAlignment:"MIDDLE",padding:{top:8,bottom:8,left:8,right:8},wrapStrategy:"CLIP"}}]}],fields:"userEnteredValue,userEnteredFormat.backgroundColor,userEnteredFormat.horizontalAlignment,userEnteredFormat.verticalAlignment,userEnteredFormat.padding,userEnteredFormat.wrapStrategy"}}
+    ];
+    await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({requests:drawingRequests})},auth);
+    drawingRows=1;
+  }
+  const shiftedOriginalHeights=new Map([...originalRowHeights].map(([row,height])=>[shifted(row),height]));
+  if(!shiftedOriginalHeights.has(2))shiftedOriginalHeights.set(2,200);
+  const pageRanges=templatePageRanges({printRows,capacity:plan.capacity,headerEnd:17,itemEndRow,extraRows,drawingRows,drawingHeight:drawingFrame?.rowHeight||0,originalRowHeights:shiftedOriginalHeights,requests,footerStart:shifted(100),footerEnd:shifted(110),footerMerges:(template.merges||[]).filter(m=>m.startRowIndex>=99&&m.startColumnIndex<12&&m.endColumnIndex>4).map(m=>({...m,startRowIndex:m.startRowIndex+extraRows,endRowIndex:m.endRowIndex+extraRows}))});
+  return { sheetId: sheet.sheetId, imageRowIndices: plan.imageRowIndices, extraRows:extraRows+drawingRows, drawingRows, pageRanges };
 
 }
-async function exportNewTemplatePdf(spreadsheetId, sheetId, auth, layout, extraRows = 0) {
-  const params = new URLSearchParams({
-    format: "pdf", gid: String(sheetId), range: `E2:L${110 + extraRows}`, size: "A4",
-    portrait: layout === "landscape" ? "false" : "true", fitw: "true",
-    sheetnames: "false", printtitle: "false", pagenumbers: "true", gridlines: "false", fzr: "false",
-    top_margin: "0.2", bottom_margin: "0.2", left_margin: "0.2", right_margin: "0.2",
-  });
+export async function assembleNativeQuotationPages(pageRanges, renderRange) {
+  const {PDFDocument}=await import("pdf-lib");
+  const combined=await PDFDocument.create();
+  const render=async range=>{
+    const part=await PDFDocument.load(await renderRange(range));
+    if(part.getPageCount()===1)return [part];
+    // Sheets may round a page boundary differently depending on actual fonts.
+    // Split only between independent native blocks, never through a merged
+    // photo/details item, and reject rather than send a clipped quotation.
+    const cuts=(range.breaks||[]).filter(r=>r>range.start&&r<=range.end);
+    if(!cuts.length)throw new Error("A quotation block exceeds a printable page. Please shorten the item title or divide its specification.");
+    const midpoint=cuts.at(-1);
+    const first={start:range.start,end:midpoint-1,breaks:cuts.filter(c=>c<midpoint)};
+    const second={start:midpoint,end:range.end,breaks:cuts.filter(c=>c>midpoint)};
+    return [...await render(first),...await render(second)];
+  };
+  // Bounded concurrency avoids flooding Google Sheets with export requests.
+  for(let i=0;i<pageRanges.length;i+=3){
+    const groups=await Promise.all(pageRanges.slice(i,i+3).map(render));
+    for(const part of groups.flat()){
+      const [page]=await combined.copyPages(part,[0]);combined.addPage(page);
+    }
+  }
+  return Buffer.from(await combined.save());
+}
+
+async function exportNewTemplatePdf(spreadsheetId, sheetId, auth, layout, extraRows = 0, pageRanges = []) {
   const token = await getAccessToken(auth);
-  const response = await fetch(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?${params}`, { headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) throw new Error(`New Template PDF export failed (${response.status}): ${await response.text()}`);
-  return Buffer.from(await response.arrayBuffer());
+  const renderRange=async range=>{
+    const params = new URLSearchParams({
+      format:"pdf",gid:String(sheetId),range: range ? `E${range.start}:L${range.end}` : `E2:L${110 + extraRows}`, size: "A4",
+      portrait: layout === "landscape" ? "false" : "true", fitw: "true",
+      sheetnames:"false",printtitle:"false",pagenumbers:range?"false":"true",gridlines:"false",fzr:"false",
+      top_margin: "0.2", bottom_margin: "0.2", left_margin: "0.2", right_margin: "0.2",
+    });
+    const url=`https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?${params}`;
+    let response=await fetch(url,{headers:{Authorization:`Bearer ${token}`}});
+    if([429,503].includes(response.status)){
+      await new Promise(resolve=>setTimeout(resolve,900));
+      response=await fetch(url,{headers:{Authorization:`Bearer ${token}`}});
+    }
+    if(!response.ok)throw new Error(`New Template PDF export failed (${response.status})`);
+    return Buffer.from(await response.arrayBuffer());
+  };
+  return pageRanges.length?assembleNativeQuotationPages(pageRanges,renderRange):renderRange(null);
 }
 
-export async function waitForQuotationImages(spreadsheetId, auth, payload, { read = googleFetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), attempts = 6, imageRowIndices = [] } = {}) {
+export async function waitForQuotationImages(spreadsheetId, auth, payload, { read = googleFetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), attempts = 6, imageRowIndices = [], drawingRows = 0 } = {}) {
   const images = templateItems(payload).map((item, index) => ({ item, index: imageRowIndices[index] ?? index })).filter(({ item }) => item.imageUrl);
-  if (!images.length) return;
-  let failures = [];
+  if (!images.length && !drawingRows) return;
+  let failures = [], drawingFailed=false;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     await sleep(1200);
-    const result = await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?ranges=${encodeURIComponent(templateRange(`G18:G${18 + Math.max(...images.map(image => image.index))}`))}&includeGridData=true&fields=sheets.data.rowData.values(effectiveValue,formattedValue)`, {}, auth);
+    const itemStart=ITEMS_START_ROW+drawingRows;
+    const result = images.length ? await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?ranges=${encodeURIComponent(templateRange(`G${itemStart}:G${itemStart+Math.max(...images.map(image=>image.index))}`))}&includeGridData=true&fields=sheets.data.rowData.values(effectiveValue,formattedValue)`, {}, auth) : {};
     const rows = result.sheets?.[0]?.data?.[0]?.rowData || [];
+    if(drawingRows) {
+      const dr=await read(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?ranges=${encodeURIComponent(templateRange("E17"))}&includeGridData=true&fields=sheets.data.rowData.values(userEnteredValue,effectiveValue,formattedValue)`,{},auth);
+      const drawingCell=dr.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values?.[0];
+      drawingFailed=!drawingCell?.userEnteredValue?.formulaValue || Boolean(drawingCell?.effectiveValue?.errorValue) || /^#(?:REF!|ERROR!|VALUE!|N\/A)/.test(drawingCell?.formattedValue||"");
+    }
     failures = images.filter(({ index }) => {
       const cell = rows[index]?.values?.[0];
       return cell?.effectiveValue?.errorValue || /^#(?:REF!|ERROR!|VALUE!|N\/A)/.test(cell?.formattedValue || '');
     });
-    if (!failures.length && attempt > 0) return;
+    if (!failures.length && !drawingFailed && attempt > 0) return;
   }
+  if(drawingFailed) throw new Error("The quotation drawing could not load. Select a valid standard drawing and retry.");
   if (failures.length) throw new Error(`Quotation photographs could not load: ${failures.map(({ item, index }) => item.displayItem || item.itemCode || `item ${index + 1}`).join(', ')}. Check the image mapping and CRM image endpoint access, then retry.`);
 }
 
@@ -800,23 +962,30 @@ export async function startQuotationPdfExport(payload = {}, user, dependencies =
   if (templateItems(payload).length > ITEMS_END_ROW - ITEMS_START_ROW + 1) throw new Error("The editable quotation template supports 53 line items. Split the quotation before exporting.");
   if ((meta.termsAndConditions || []).filter(term=>clean(plainText(term))).length > 20) throw new Error("The template supports 20 separate terms. Combine clauses before export.");
   const validatedDimensions = await (dependencies.validate || validateQuotationExportImages)(payload);
+  let drawingDimensions=null;
+  if(meta.drawing) {
+    const drawing=verifiedQuotationDrawing(meta.drawing);
+    const downloaded=await (dependencies.downloadDrawing||downloadQuotationImage)(drawing.imageUrl);
+    drawingDimensions=quotationPhotoDimensions(downloaded.body);
+    if(!drawingDimensions||!['image/png','image/jpeg'].includes(downloaded.contentType)) throw new Error("Quotation drawing must be a valid PNG or JPEG.");
+  }
   const { copy, auth } = await (dependencies.copy || copyNewTemplate)(baseName);
-  const state = { phase: 'copied', fileId: copy.id, auth, baseName, imageDimensions: Array.isArray(validatedDimensions) ? validatedDimensions : [],
+  const state = { phase: 'copied', fileId: copy.id, auth, baseName, imageDimensions: Array.isArray(validatedDimensions) ? validatedDimensions : [], drawingDimensions,
     workingCopyUrl: copy.webViewLink || `https://docs.google.com/spreadsheets/d/${copy.id}/edit` };
   return { ok: true, payload, exportToken: createQuotationExportReceipt(state, payload, user), workingCopyUrl: state.workingCopyUrl };
 }
 
 export async function prepareQuotationPdfExport(payload, token, user, dependencies = {}) {
   const state = readQuotationExportReceipt(token, payload, user, 'copied');
-  const prepared = await (dependencies.populate || populateNewTemplate)(state.fileId, state.auth, payload, state.imageDimensions || []);
+  const prepared = await (dependencies.populate || populateNewTemplate)(state.fileId, state.auth, payload, state.imageDimensions || [], undefined, state.drawingDimensions || null);
   const sheetId = typeof prepared === "number" ? prepared : prepared.sheetId;
-  return { ok: true, exportToken: createQuotationExportReceipt({ ...state, phase: 'prepared', sheetId, imageRowIndices: prepared.imageRowIndices || [], extraRows: prepared.extraRows || 0 }, payload, user), workingCopyUrl: state.workingCopyUrl };
+  return { ok: true, exportToken: createQuotationExportReceipt({ ...state, phase: 'prepared', sheetId, imageRowIndices: prepared.imageRowIndices || [], extraRows: prepared.extraRows || 0, drawingRows: prepared.drawingRows || 0, pageRanges:prepared.pageRanges || [] }, payload, user), workingCopyUrl: state.workingCopyUrl };
 }
 
 export async function finishQuotationPdfExport(payload, token, user, dependencies = {}) {
   const state = readQuotationExportReceipt(token, payload, user, 'prepared');
-  await (dependencies.wait || waitForQuotationImages)(state.fileId, state.auth, payload, { imageRowIndices: state.imageRowIndices || [] });
-  const pdf = await (dependencies.render || exportNewTemplatePdf)(state.fileId, state.sheetId, state.auth, payload.meta?.layout || 'portrait', state.extraRows || 0);
+  await (dependencies.wait || waitForQuotationImages)(state.fileId, state.auth, payload, { imageRowIndices: state.imageRowIndices || [], drawingRows: state.drawingRows || 0 });
+  const pdf = await (dependencies.render || exportNewTemplatePdf)(state.fileId, state.sheetId, state.auth, payload.meta?.layout || 'portrait', state.extraRows || 0,state.pageRanges || []);
   const { baseName } = state;
   const fileName = `${baseName}.pdf`;
   const uploaded = await (dependencies.upload || uploadDriveFileDetails)({ name: fileName, label: fileName, type: "application/pdf", base64: pdf.toString("base64") }, DRIVE_FOLDERS.quotationExports, "QUOTATION");

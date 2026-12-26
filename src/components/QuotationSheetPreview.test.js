@@ -50,3 +50,13 @@ test('quantity cells show the screenshot examples without long floating-point ta
   expect(html).toContain('₹ 73,57,300');
   expect(html).toContain('₹ 39,69,520');
 });
+
+test('optional drawing spans the seven existing print columns immediately before the header',()=>{
+ const base={quotationTitle:'Drawing quotation'};
+ const drawing={imageUrl:'https://example.test/drawing.png',imageName:'Track drawing',drawingToken:'sample'};
+ const rows=[{category:'Basketball',subCategory:'Posts',itemCode:'GP',qty:3,rate:700,desc:'Sample item'}];
+ const without=renderToStaticMarkup(<QuotationSheetPreview meta={base} printTemplate={template} rows={rows}/>);
+ const withDrawing=renderToStaticMarkup(<QuotationSheetPreview meta={{...base,drawing}} printTemplate={template} rows={rows}/>);
+ expect(withDrawing).toMatch(/class="quote-print-drawing"><td colSpan="7"/i);expect(withDrawing.indexOf('drawing.png')).toBeLessThan(withDrawing.indexOf('quote-print-column-head'));
+ expect(withDrawing).toContain('₹ 2,100');expect(without).toContain('₹ 2,100');expect(without).not.toContain('quote-print-drawing');
+});

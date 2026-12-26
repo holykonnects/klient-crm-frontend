@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { templateDescriptionLayout, templatePrintTextSize, templateTextRowHeight, templateContinuationRows, templateRichCell, templateCommercials, fitTemplatePhoto, quotationPhotoDimensions, templateImageFormula, populateNewTemplate } from '../api/_lib/quotationPdfExport.js';
+import { templateDescriptionLayout, templatePrintTextSize, templateTextRowHeight, templateContinuationRows, templateRichCell, templateCommercials, fitTemplatePhoto, quotationPhotoDimensions, templateImageFormula, populateNewTemplate, templatePageCapacity, assembleNativeQuotationPages } from '../api/_lib/quotationPdfExport.js';
 import { allItemsChargeValue, applyQuotationCommercialPricing, applyQuotationCommercialSettings } from '../src/utils/quotationOutput.js';
 import { quotationCommercialSummary, quotationChargeAmount } from '../src/utils/quotationCommercials.js';
 
 test('preserve the original New Template print range, margins, column widths, and no alternate renderer', () => {
  const source = fs.readFileSync('api/_lib/quotationPdfExport.js','utf8');
- assert.match(source, /range: `E2:L\$\{110 \+ extraRows\}`, size: "A4"/);
+ assert.match(source, /range: range \? `E\$\{range.start\}:L\$\{range.end\}` : `E2:L\$\{110 \+ extraRows\}`, size: "A4"/);
  assert.match(source, /fitw: "true"/);
  assert.match(source, /top_margin: "0.2", bottom_margin: "0.2", left_margin: "0.2", right_margin: "0.2"/);
  assert.match(source, /dependencies\.render \|\| exportNewTemplatePdf/);
@@ -83,7 +83,7 @@ test('actual template population keeps original geometry and writes a single num
 
 test('very long rich specification continues within the same table, with original quantity and photo on first row only',async()=>{
  const columns=[44,180,256,500,60,60,100,110];
- const html='<p><strong>'+('Long specification of materials and dimensions. '.repeat(70))+'</strong></p><p>END OF SPECIFICATION</p>';
+ const html='<p><strong>'+('Long specification of materials and dimensions. '.repeat(170))+'</strong></p><p>END OF SPECIFICATION</p>';
  const items=[{itemCode:'LONG',qty:2,rate:100,descHtml:html,imageUrl:'https://example.test/a.png'},{itemCode:'SHORT',qty:1,rate:100,description:'Short',imageUrl:'https://example.test/b.png'}];
  const plan=templateContinuationRows(items,columns,'portrait',[{width:100,height:100},{width:100,height:100}]);
  const first=plan.rows.filter(row=>row.originalIndex===0);
@@ -227,4 +227,55 @@ test('Grand Total spans empty label cells; large Indian currency and Quantity fi
   const data=calls.find(call=>call.valueInputOption==='USER_ENTERED').data;
   assert.equal(data.find(entry=>entry.range.endsWith('!E8')).values[0][0],expected);
  }
+});
+
+test("long specifications use spare page height and preserve photos, serials and full text",()=>{
+ const columns=[55,118,300,398,82,81,109,132];
+ const capacity=templatePageCapacity(columns,"portrait");
+ const title="Synthetic Surface - Full PUR";
+ const body=("Providing and laying the specified synthetic surface, with application and certification.\n").repeat(44);
+ const items=[{displayItem:title,description:body,unit:"SQM",qty:5737,rate:6900},{displayItem:"Drain pipe",description:"Short specification",imageUrl:"https://example.test/photo.png",qty:1,rate:780}];
+ const plan=templateContinuationRows(items,columns,"portrait",[{},{width:180,height:60}],{firstPageUsed:capacity-470});
+ const long=plan.rows.filter(r=>r.originalIndex===0);
+ assert.equal(long[0].page,0,"must start in the unused half page");
+ assert.ok(long[0].layout.height>280&&long[0].layout.height<=470);
+ assert.equal(long.filter(r=>r.primary).length,1);
+ assert.equal(long.map(r=>r.descriptionCell.userEnteredValue.stringValue).join(""),templateRichCell(undefined,body).userEnteredValue.stringValue);
+ assert.ok(long.slice(1).every(r=>r.continuation&&!r.primary));
+ const photo=plan.rows.findIndex(r=>r.kind==="photo");
+ assert.equal(plan.rows[photo].page,plan.rows[photo+1].page);
+});
+test("prepared native page ranges are contiguous and never split a merged photo/detail block",async()=>{
+ const columns=[55,118,300,398,82,81,109,132];
+ const items=Array.from({length:25},(_,i)=>({displayItem:"Item "+i,description:i===11?"Full PUR application with complete details. ".repeat(150):"Construction specifications. ".repeat(10),qty:1,rate:100,imageUrl:i%3===0?"https://example.test/photo.png":""}));
+ const calls=[];
+ const read=async(url,options)=>{
+  if(options?.body) calls.push(JSON.parse(options.body));
+  if(url.includes('columnMetadata'))return {sheets:[{properties:{sheetId:7,title:'New Template'},data:[{startRow:17,startColumn:4,columnMetadata:columns.map(pixelSize=>({pixelSize}))},{startRow:1,startColumn:4,rowMetadata:[{pixelSize:200},...Array.from({length:15},()=>({pixelSize:42}))]},{startRow:70,startColumn:4,rowMetadata:Array.from({length:40},()=>({pixelSize:30}))}]}]};
+  if(url.includes('/values/'))return {values:[]};return {};
+ };
+ const result=await populateNewTemplate("qa",{}, {meta:{layout:"portrait",quotationTitle:"Pagination regression",termsAndConditions:["Payment terms","Delivery"]},items},items.map(()=>({width:300,height:100})),read);
+ assert.ok(result.pageRanges.length>2);
+ assert.equal(result.pageRanges[0].start,2);
+ assert.equal(result.pageRanges.at(-1).end,110+result.extraRows);
+ result.pageRanges.slice(1).forEach((r,i)=>assert.equal(r.start,result.pageRanges[i].end+1));
+ const unsafe=new Set(result.imageRowIndices.filter(Number.isInteger).map(i=>18+i+1));
+ for(const r of result.pageRanges){assert.ok(!unsafe.has(r.start));assert.ok(r.breaks.every(c=>!unsafe.has(c)));}
+});
+test("native page assembly preserves order and splits only between safe blocks",async()=>{
+ const {PDFDocument}=await import("pdf-lib");
+ const calls=[];
+ const render=async range=>{
+  calls.push([range.start,range.end]);
+  const d=await PDFDocument.create();d.addPage([595,842]);
+  if(range.start===2&&range.end===20)d.addPage([595,842]);
+  return d.save();
+ };
+ const result=await assembleNativeQuotationPages([{start:2,end:20,breaks:[12]},{start:21,end:40,breaks:[]}],render);
+ const pdf=await PDFDocument.load(result);
+ assert.equal(pdf.getPageCount(),3);
+ assert.ok(pdf.getPages().every(p=>p.getWidth()===595&&p.getHeight()===842));
+ assert.deepEqual(calls.slice(0,2),[[2,20],[21,40]]);
+ assert.ok(calls.some(([a,b])=>a===2&&b===11)&&calls.some(([a,b])=>a===12&&b===20));
+ await assert.rejects(assembleNativeQuotationPages([{start:2,end:20,breaks:[]}],render),/exceeds a printable page/);
 });

@@ -127,7 +127,7 @@ export async function googleFetch(url, init = {}, auth = {}) {
   return json;
 }
 
-export async function driveListFiles({ q, fields, pageSize = 100, orderBy = "name" }, auth = {}) {
+export async function driveListFiles({ q, fields, pageSize = 100, orderBy = "name", pageToken }, auth = {}) {
   const params = new URLSearchParams({
     q,
     pageSize: String(pageSize),
@@ -138,6 +138,7 @@ export async function driveListFiles({ q, fields, pageSize = 100, orderBy = "nam
     supportsAllDrives: "true",
     includeItemsFromAllDrives: "true",
   });
+  if (pageToken) params.set("pageToken", pageToken);
   return googleFetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {}, auth);
 }
 
@@ -435,7 +436,7 @@ export async function uploadDriveFile(fileObj, folderId, prefix = "UPLOAD") {
   return (await uploadDriveFileDetails(fileObj, folderId, prefix)).webViewLink;
 }
 
-function columnName(index) {
+export function columnName(index) {
   let name = "";
   let n = index;
   while (n > 0) {

@@ -155,6 +155,7 @@ const DealModal = React.memo(function DealModal({
     setForm({
       ...row,
       "Account Owner": accountOwner,
+      "Account ID": row["Account ID"] || row["Lead ID"] || "",
       Timestamp: timestamp,
     });
   }, [row]);
@@ -260,7 +261,9 @@ const DealModal = React.memo(function DealModal({
               <Grid container spacing={2}>
                 {section.fields.map((field) => (
                   <Grid item xs={6} className="crm-record-modal-field" key={field}>
-                    {field === "Account Owner" ? (
+                    {field === "Account ID" ? (
+                      <TextField fullWidth label={field} name={field} value={form[field] || ""} InputProps={{ readOnly: true }} size="small" />
+                    ) : field === "Account Owner" ? (
                       <TextField
                         fullWidth
                         label={field}
@@ -467,6 +470,10 @@ function AccountsTable() {
   const handleSubmitDeal = useCallback(
     async (form) => {
       if (submittingDeal) return;
+      if (!String(form["Account ID"] || form["Lead ID"] || "").trim()) {
+        alert("This account has no saved Account ID or Lead ID. Ask an administrator to restore its identity before creating the deal.");
+        return;
+      }
       setSubmittingDeal(true);
 
       const payload = {
@@ -484,17 +491,22 @@ function AccountsTable() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "createDeal", data: payload }),
         });
-        if (!res.ok) throw new Error(await res.text());
-
-        alert("✅ Deal submitted successfully");
+        const result = await res.json().catch(() => null);
+        if (!res.ok || !result?.ok || !result?.dealId) {
+          alert(result?.error
+            ? `Deal submission: ${result.error}${res.status >= 500 ? " Refresh Deals and check whether it was saved before retrying." : ""}`
+            : "Deal submission not confirmed. Refresh Deals and check whether it was saved before retrying.");
+          return;
+        }
+        alert(result.notificationWarning || "✅ Deal submitted successfully");
         setCreateDealRow(null);
-      } catch (err) {
-        alert("❌ Error submitting deal");
+      } catch {
+        alert("Deal submission not confirmed. Refresh Deals and check whether it was saved before retrying.");
       } finally {
         setSubmittingDeal(false);
       }
     },
-    [submittingDeal, submitUrl]
+    [submittingDeal, submitUrl, user?.username, user?.email]
   );
 
   const handleOpenMeetingFromRow = useCallback((row, type) => {

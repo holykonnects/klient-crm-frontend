@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectLeadMobile, needsLeadContactConfirmation, validateLeadMobile, leadRecordKey, leadMobileCounts } from '../src/utils/leadMobile.js';
+import { inspectLeadMobile, needsLeadMobileValidation, validateLeadMobile, leadRecordKey, leadMobileCounts } from '../src/utils/leadMobile.js';
 import { prepareLeadSave } from '../api/_lib/leadIdentity.js';
 import { getLeadSaveMessage } from '../src/utils/leadTransferStatus.js';
 import { generateKeyPairSync } from 'node:crypto';
@@ -53,26 +53,29 @@ test('number changed in historical snapshot does not create a false duplicate', 
   const result = prepareLeadSave(rows, { 'Lead ID': 'L-1', 'Mobile Number': '9821345678', leadMutation: 'update' });
   assert.equal(result.mobileWarning, '');
 });
-test('server rejects qualification with blank, placeholder, or unconfirmed number', () => {
-  for (const [number, confirmed, error] of [['', true, /required/], ['9999999999', true, /placeholder/], ['9821345678', false, /Confirm/]]) {
-    assert.throws(() => prepareLeadSave(rows, { 'Lead ID': 'L-2', 'Mobile Number': number, 'Lead Status': 'Qualified', mobileContactConfirmed: confirmed }), error);
+test('server rejects missing, placeholder and duplicate mobile on qualification but not lack of confirmation', () => {
+  for (const [number, error] of [['', /required/], ['9999999999', /placeholder/], ['9821345678', /unique mobile/]]) {
+    assert.throws(() => prepareLeadSave(rows, { 'Lead ID': 'L-2', 'Mobile Number': number, 'Lead Status': 'Qualified' }), error);
   }
-  assert.throws(() => prepareLeadSave(rows, { 'Lead ID': 'L-2', 'Mobile Number': '9821345678', 'Lead Status': 'Qualified', mobileContactConfirmed: 'true' }), /Confirm/);
 });
-test('qualified valid confirmed lead keeps identity and strips request-only flags', () => {
-  const result = prepareLeadSave(rows, { 'Lead ID': 'L-2', 'Mobile Number': '9765432819', 'Lead Status': 'Qualified', mobileContactConfirmed: true, leadMutation: 'update' });
-  assert.equal(result.data['Lead ID'], 'L-2');
-  assert.equal(result.data['Mobile Number'], '9765432819');
-  assert.equal(result.data['Lead Status'], 'Qualified');
-  assert.equal('mobileContactConfirmed' in result.data, false);
-  assert.equal('leadMutation' in result.data, false);
+test('qualified valid unique lead keeps identity without a contact-confirmation checkbox', () => {
+  for (const confirmed of [undefined, false, true, 'true']) {
+    const result = prepareLeadSave(rows, { 'Lead ID': 'L-2', 'Mobile Number': '9843206715', 'Lead Status': 'Qualified', mobileContactConfirmed: confirmed, leadMutation: 'update' });
+    assert.equal(result.data['Lead ID'], 'L-2');
+    assert.equal(result.data['Mobile Number'], '9843206715');
+    assert.equal(result.data['Lead Status'], 'Qualified');
+    assert.equal('mobileContactConfirmed' in result.data, false);
+    assert.equal('leadMutation' in result.data, false);
+  }
 });
-test('contact confirmation is not repeatedly required for unchanged qualified number', () => {
+test('same lead does not conflict with its own normalized mobile; old qualified duplicate remains editable', () => {
   const previous = { 'Lead Status': 'Qualified', 'Mobile Number': '9821345678' };
   const row = { 'Lead Status': 'Qualified', 'Mobile Number': '+91 9821345678' };
-  assert.equal(needsLeadContactConfirmation(row, previous), false);
+  assert.equal(needsLeadMobileValidation(row, previous), false);
   assert.equal(validateLeadMobile(row, previous).error, '');
-  assert.equal(needsLeadContactConfirmation({ ...row, 'Mobile Number': '9765432819' }, previous), true);
+  assert.equal(needsLeadMobileValidation({ ...row, 'Mobile Number': '9765432819' }, previous), true);
+  const own = prepareLeadSave(rows, { 'Lead ID': 'L-1', 'Mobile Number': '9821345678', 'Lead Status': 'Qualified' });
+  assert.equal(own.mobileWarning, '');
 });
 test('legacy qualified invalid numbers remain editable and are flagged, not converted', () => {
   const result = prepareLeadSave(rows, { 'Lead ID': 'L-3', Company: 'Corrected spelling', leadMutation: 'update' });
@@ -97,7 +100,7 @@ test('legacy records sharing phone are separate and visible; blank record not ca
   assert.throws(() => prepareLeadSave(rows, { 'Lead Owner': 'Owner', 'Mobile Number': '' }), /identify the lead/);
 });
 
-test('actual POST entrypoint rejects invalid qualification before any write and transfers only the confirmed Lead ID', async (t) => {
+test('actual POST entrypoint rejects invalid qualification before any write and transfers only the saved Lead ID', async (t) => {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const env = {
     GOOGLE_SERVICE_ACCOUNT_EMAIL: 'test@example.test',
@@ -109,7 +112,7 @@ test('actual POST entrypoint rejects invalid qualification before any write and 
   Object.assign(process.env, env);
   t.after(() => Object.entries(old).forEach(([key, value]) => value == null ? delete process.env[key] : process.env[key] = value));
   const leadRows = [ [...headers, ...UPDATE_AUDIT_HEADERS], ...rows.slice(1).map(r => [...r]) ];
-  const accountRows = [[...headers, 'Account Owner', ...UPDATE_AUDIT_HEADERS]];
+  const accountRows = [[...headers, 'Account Owner', ...UPDATE_AUDIT_HEADERS], ['ACCOUNT-OTHER', 'Other', 'Other Company', '9851274038', 'Qualified', 'Other Owner', '23/12/2026 10:01:00']];
   const login = [['Login Email', 'Login Username', 'Role'], ['test@example.test', 'Test Owner', 'Admin']];
   const writes = [];
   t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
@@ -141,8 +144,12 @@ test('actual POST entrypoint rejects invalid qualification before any write and 
   for (const body of [
     {'Lead ID': 'L-2', 'Lead Status': 'Qualified', 'Mobile Number': '', mobileContactConfirmed: true},
     {'Lead ID': 'L-2', 'Lead Status': 'Qualified', 'Mobile Number': '9999999999', mobileContactConfirmed: true},
-    {'Lead ID': 'L-2', 'Lead Status': 'Qualified', 'Mobile Number': '9821345678'},
   ]) assert.equal((await post(body)).code, 400);
+  for (const number of ['+91 9821345678', '9851274038']) {
+    const conflict = await post({'Lead ID': 'L-2', 'Lead Status': 'Qualified', 'Mobile Number': number});
+    assert.equal(conflict.code, 409);
+    assert.match(conflict.data.error, /unique mobile/);
+  }
   assert.equal(writes.length, 0);
   const fresh = await post({'Company': 'New site', 'Lead Owner': 'Test Owner', 'Lead Status': 'New', 'Mobile Number': '', leadMutation: 'create'});
   assert.equal(fresh.code, 200, fresh.data.error);
@@ -154,12 +161,16 @@ test('actual POST entrypoint rejects invalid qualification before any write and 
   assert.notEqual(shared.data.leadId, 'L-1');
   assert.match(shared.data.mobileWarning, /another lead/);
   assert.equal(writes.at(-1).appended[0][headers.indexOf('Lead Owner')], 'Test Owner');
-  const qualified = await post({'Lead ID': fresh.data.leadId, 'Lead Status': 'Qualified', 'Mobile Number': '+91 9821345678', mobileContactConfirmed: true, leadMutation: 'update'});
+  const qualified = await post({'Lead ID': fresh.data.leadId, 'Lead Status': 'Qualified', 'Mobile Number': '+91 9843206715', leadMutation: 'update'});
   assert.equal(qualified.code, 200, qualified.data.error);
   assert.equal(qualified.data.leadId, fresh.data.leadId);
   assert.equal(qualified.data.qualifiedTransfer.transferred, true);
-  assert.equal(accountRows.length, 2);
-  assert.equal(accountRows[1][headers.indexOf('Lead ID')], fresh.data.leadId);
-  assert.equal(accountRows[1][headers.indexOf('Mobile Number')], '9821345678');
-  assert.equal(accountRows[1][headers.indexOf('Lead Owner')], 'Test Owner');
+  assert.equal(accountRows.length, 3);
+  assert.equal(accountRows[2][headers.indexOf('Lead ID')], fresh.data.leadId);
+  assert.equal(accountRows[2][headers.indexOf('Mobile Number')], '9843206715');
+  assert.equal(accountRows[2][headers.indexOf('Lead Owner')], 'Test Owner');
+  const repeat = await post({'Lead ID': fresh.data.leadId, 'Lead Status': 'Qualified', 'Mobile Number': '9843206715', leadMutation: 'update'});
+  assert.equal(repeat.code, 200, repeat.data.error);
+  assert.equal(repeat.data.qualifiedTransfer.reason, 'already_exists');
+  assert.equal(accountRows.length, 3);
 });

@@ -15,7 +15,7 @@ import {
   Box, Typography, Table, TableHead, TableRow, TableCell,
   TableBody, TextField, Select, MenuItem, InputLabel, FormControl,
   IconButton, Dialog, DialogTitle, DialogContent, Grid, Checkbox, Button, Popover,
-  InputAdornment, TablePagination, Tooltip, Alert, FormControlLabel
+  InputAdornment, TablePagination, Tooltip, Alert
 } from '@mui/material';
 import { Link as MUILink } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -34,7 +34,7 @@ import CalendarView from './CalendarView';
 import MobileActionMenu from './MobileActionMenu';
 import { CRM_TABLE_SX, crmRowUpdatedAt, latestCrmRows, parseCrmTimestamp } from '../utils/crmTableUtils';
 import { getLeadSaveMessage } from '../utils/leadTransferStatus';
-import { inspectLeadMobile, isLeadMobileField, leadRecordKey, leadMobileCounts, needsLeadContactConfirmation, validateLeadMobile } from '../utils/leadMobile';
+import { inspectLeadMobile, isLeadMobileField, leadRecordKey, leadMobileCounts, needsLeadMobileValidation, validateLeadMobile } from '../utils/leadMobile';
 
 /* ---------- small debounce helper (no extra deps) ---------- */
 function useDebouncedValue(value, delay = 250) {
@@ -114,33 +114,30 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
 }) {
   const handheld = useHandheldRecordModal();
   const [form, setForm] = useState(() => row || {});
-  const [contactConfirmed, setContactConfirmed] = useState(false);
-  useEffect(() => { setForm(row || {}); setContactConfirmed(false); }, [row]);
-  const qualifying = needsLeadContactConfirmation(form, row);
+  useEffect(() => { setForm(row || {}); }, [row]);
+  const qualifying = needsLeadMobileValidation(form, row);
   const mobile = inspectLeadMobile(form['Mobile Number']);
   const previousMobile = inspectLeadMobile(row?.['Mobile Number']);
   const duplicateMobile = mobile.kind === 'valid' && (mobileCounts?.get(mobile.number) || 0) > (previousMobile.kind === 'valid' && previousMobile.number === mobile.number ? 1 : 0);
 
   const handleChange = useCallback((e) => {
     const { name, value } = e.target;
-    if (isLeadMobileField(name) || name === 'Lead Status') setContactConfirmed(false);
     setForm(prev => ({ ...prev, [name]: value }));
   }, []);
 
   const handleSubmit = useCallback((e) => {
     e.preventDefault();
     if (!String(row?.['Lead ID'] || '').trim()) return alert('This older lead has no Lead ID. Ask an administrator to restore its ID before editing.');
-    const validation = validateLeadMobile(form, row, contactConfirmed);
+    const validation = validateLeadMobile(form, row);
     if (validation.error) return alert(validation.error);
     onSubmit({
       ...form,
       'Lead ID': row['Lead ID'],
       'Mobile Number': validation.mobile.kind === 'valid' ? validation.mobile.number : form['Mobile Number'],
       leadMutation: 'update',
-      mobileContactConfirmed: contactConfirmed,
       'Lead Updated Time': new Date().toLocaleString('en-GB', { hour12: false })
     });
-  }, [onSubmit, form, row, contactConfirmed]);
+  }, [onSubmit, form, row]);
 
   return (
     <Dialog className="crm-record-modal" open={open} onClose={submitting ? undefined : onClose} maxWidth="md" fullWidth keepMounted>
@@ -180,7 +177,7 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
                     type={isLeadMobileField(key) ? 'tel' : 'text'}
                     required={isLeadMobileField(key) && qualifying}
                     error={isLeadMobileField(key) && mobile.kind === 'invalid' && (qualifying || form[key] !== row?.[key])}
-                    helperText={isLeadMobileField(key) ? (mobile.kind === 'invalid' ? mobile.message : duplicateMobile ? 'Also listed on another lead. Check the contact.' : qualifying ? 'Required to qualify.' : 'Optional until qualification.') : ''}
+                    helperText={isLeadMobileField(key) ? (mobile.kind === 'invalid' ? mobile.message : duplicateMobile ? (qualifying ? 'Enter a unique mobile number to qualify.' : 'Also listed on another lead. Check the contact.') : qualifying ? 'Required to qualify.' : 'Optional until qualification.') : ''}
                     autoFocus={!handheld && i === 0}
                     inputProps={{ autoComplete: 'off', spellCheck: 'false' }}
                   />
@@ -188,7 +185,6 @@ const EditLeadDialog = React.memo(function EditLeadDialog({
               </Grid>
             ))}
           </Grid>
-          {qualifying && mobile.kind === 'valid' && <FormControlLabel sx={{ mt: 2 }} control={<Checkbox checked={contactConfirmed} onChange={e => setContactConfirmed(e.target.checked)} />} label="I have contacted this lead on this mobile number." />}
           {!String(row?.['Lead ID'] || '').trim() && <Alert severity="warning" sx={{ mt: 2 }}>This older lead has no Lead ID. An administrator must restore its ID before editing.</Alert>}
           </div>
 

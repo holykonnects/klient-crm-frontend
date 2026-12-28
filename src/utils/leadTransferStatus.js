@@ -7,6 +7,10 @@ export function getLeadSaveMessage(result, leadStatus, action = 'updated') {
     return { message: successMessage, confirmed: true };
   }
 
+  if (result?.qualifiedTransfer?.reason === 'mobile_duplicate') {
+    return { message: 'Lead updated. Enter a unique mobile number before transferring it to an Account.', confirmed: false };
+  }
+
   if (result?.qualifiedTransfer?.reason === 'mobile_pending') {
     return { message: 'Lead updated. Correct the mobile number before transferring it to an Account.', confirmed: false };
   }

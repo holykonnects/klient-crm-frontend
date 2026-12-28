@@ -25,6 +25,8 @@ import { ensureUpdateAuditHeaders, UPDATE_AUDIT_HEADERS, withUpdateAudit } from 
 
 import { dealConflict, newDealId, resolveDeal } from "./dealIdentity.js";
 import { prepareLeadSave } from "./leadIdentity.js";
+import { inspectLeadMobile, isQualifiedLead, leadRecordKey } from "../../src/utils/leadMobile.js";
+import { latestCrmRows } from "../../src/utils/crmTableUtils.js";
 
 const FILE_FIELDS = ["Attach Purchase Order", "Attach Drawing", "Attach BOQ", "Proforma Invoice"];
 export const MAX_ORDER_ATTACHMENT_BYTES = 2 * 1024 * 1024;
@@ -126,6 +128,17 @@ export async function handleLeadPost({ leadsConfig, accountsConfig, payload }) {
   // Validate before header writes, lead append, notifications or Account transfer.
   const prepared = prepareLeadSave(values, payload || {});
   const previousLead = prepared.previous;
+  // Reject account conflicts before appending a newly qualified lead.
+  if (isQualifiedLead(prepared.data["Lead Status"]) && !prepared.legacyPending && !prepared.duplicatePending) {
+    const accountSheet = await resolveSheetTitle(accountsConfig.spreadsheetId, accountsConfig.sheetNames);
+    const accountValues = await getValues(accountsConfig.spreadsheetId, accountSheet);
+    const accountRows = latestCrmRows(rowsToObjects(accountValues), row => String(row["Lead ID"] || row["Account ID"] || leadRecordKey(row)).trim(), ["Account Updated Time"]);
+    const own = prepared.id;
+    const number = inspectLeadMobile(prepared.data["Mobile Number"]).number;
+    if (accountRows.some(row => (!own || String(row["Lead ID"] || "").trim() !== own) && inspectLeadMobile(row["Mobile Number"]).kind === "valid" && inspectLeadMobile(row["Mobile Number"]).number === number)) {
+      throw dealConflict("This mobile number belongs to another account. Enter a unique mobile number to qualify.");
+    }
+  }
   let data = await withUpdateAudit(prepared.data);
   const headers = await ensureUpdateAuditHeaders(leadsConfig, sheetName, existingHeaders);
   const timestamp = data.Timestamp || formatTimestamp();
@@ -141,18 +154,25 @@ export async function handleLeadPost({ leadsConfig, accountsConfig, payload }) {
 
   const appendResult = await appendValues(leadsConfig.spreadsheetId, sheetName, buildRow(headers, data));
   const notification = await notifySafely(() => notifyLeadWorkflow(headers, data, previousLead));
-  await persistNotificationStatus({
-    config: leadsConfig,
-    sheetName,
-    headers,
-    appendResult,
-    status: notification.notificationStatus,
-  });
+  // Notification bookkeeping must not prevent a valid lead from converting
+  // after the lead itself has already been saved.
+  let notificationWarning;
+  try {
+    await persistNotificationStatus({
+      config: leadsConfig,
+      sheetName,
+      headers,
+      appendResult,
+      status: notification.notificationStatus,
+    });
+  } catch {
+    notificationWarning = "Lead saved. Notification status could not be updated.";
+  }
 
   // Legacy already-qualified records remain editable, but cannot create
   // a new Account with an invalid or missing contact.
-  const qualifiedTransfer = prepared.legacyPending
-    ? { ok: true, transferred: false, reason: "mobile_pending" }
+  const qualifiedTransfer = prepared.legacyPending || prepared.duplicatePending
+    ? { ok: true, transferred: false, reason: prepared.duplicatePending ? "mobile_duplicate" : "mobile_pending" }
     : await maybeTransferQualifiedLead({ accountsConfig, lead: data });
 
   return {
@@ -162,6 +182,7 @@ export async function handleLeadPost({ leadsConfig, accountsConfig, payload }) {
     mobileWarning: prepared.mobileWarning,
     qualifiedTransfer,
     notification,
+    notificationWarning,
   };
 }
 
@@ -262,8 +283,15 @@ export async function handleDealPost({ dealsConfig, ordersConfig, payload }) {
   }
   const appendResult = await appendValues(spreadsheetId, sheetName, buildRow(headers, deal));
   const notification = await notifySafely(() => notifyDealSubmitted(headers, deal, previousDeal));
-  await persistSentStatus({ config: dealsConfig, sheetName, headers, appendResult, notification });
-  return { ok: true, dealId, notification };
+  // The deal has already been written. An audit-status write failure must not
+  // cause the UI to report that the deal failed or invite a duplicate retry.
+  let notificationWarning;
+  try {
+    await persistSentStatus({ config: dealsConfig, sheetName, headers, appendResult, notification });
+  } catch {
+    notificationWarning = "Deal saved. Notification status could not be updated.";
+  }
+  return { ok: true, dealId, notification, notificationWarning };
 }
 
 export async function handleOrderPost({ ordersConfig, payload }) {
@@ -462,6 +490,12 @@ async function maybeTransferQualifiedLead({ accountsConfig, lead }) {
     const exists = values.slice(1).some((row) => String(row[leadIdIndex] || "").trim() === leadId);
     if (exists) return { ok: true, transferred: false, reason: "already_exists" };
   }
+  const number = inspectLeadMobile(lead["Mobile Number"]);
+  const latestAccounts = latestCrmRows(rowsToObjects(values), row => String(row["Lead ID"] || row["Account ID"] || leadRecordKey(row)).trim(), ["Account Updated Time"]);
+  if (number.kind !== "valid" || latestAccounts.some(row => {
+    const mobile = inspectLeadMobile(row["Mobile Number"]);
+    return mobile.kind === "valid" && mobile.number === number.number;
+  })) return { ok: true, transferred: false, reason: number.kind === "valid" ? "mobile_duplicate" : "mobile_pending" };
 
   const accountData = {};
   LEAD_TRANSFER_FIELDS.forEach((field) => {

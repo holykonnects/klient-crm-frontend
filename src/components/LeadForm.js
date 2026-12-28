@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Box, Typography, TextField, Button, Grid, MenuItem,
   createTheme, ThemeProvider, Paper, Select, InputLabel, FormControl,
-  Alert, Checkbox, FormControlLabel
+  Alert
 } from '@mui/material';
 import LoadingOverlay from './LoadingOverlay'; // Adjust path if needed
 import { useAuth } from './AuthContext';
@@ -29,7 +29,6 @@ function LeadForm() {
   const [submitting, setSubmitting] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [existingLeads, setExistingLeads] = useState([]);
-  const [contactConfirmed, setContactConfirmed] = useState(false);
 
   const formSubmitUrl = '/api/leads';
   const dropdownUrl = '/api/leads?action=validation';
@@ -90,7 +89,6 @@ function LeadForm() {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    if (isMobileField(name) || name === 'Lead Status') setContactConfirmed(false);
     setFormValues(prev => ({
       ...prev,
       [name]: value
@@ -130,7 +128,7 @@ function LeadForm() {
     return;
   }
 
-  const validation = validateLeadMobile(trimmedValues, null, contactConfirmed);
+  const validation = validateLeadMobile(trimmedValues);
   if (validation.error) {
     alert(validation.error);
     setSubmitting(false);
@@ -148,7 +146,6 @@ function LeadForm() {
   const payload = {
     ...trimmedValues,
     leadMutation: 'create',
-    mobileContactConfirmed: contactConfirmed,
     Timestamp: timestamp,
     updatedByName: user?.username || user?.email || '',
     updatedByEmail: user?.email || user?.username || ''
@@ -166,7 +163,6 @@ function LeadForm() {
     const saveStatus = getLeadSaveMessage(result, payload['Lead Status'], 'submitted');
     alert(`${saveStatus.confirmed ? '✅' : '⚠️'} ${saveStatus.message}${result.mobileWarning ? '\n' + result.mobileWarning : ''}`);
     setExistingLeads(prev => [{ ...payload, 'Lead ID': result.leadId, 'Mobile Number': result.mobileNumber }, ...prev]);
-    setContactConfirmed(false);
     // Reset the form
     const reset = {};
     Object.keys(formValues).forEach((k) => (reset[k] = ''));
@@ -252,7 +248,7 @@ function LeadForm() {
                     type={isMobileField(field) ? 'tel' : 'text'}
                     required={isMobileField(field) && qualifying}
                     error={isMobileField(field) && mobile.kind === 'invalid'}
-                    helperText={isMobileField(field) ? (mobile.kind === 'invalid' ? mobile.message : duplicateMobile ? 'Also listed on another lead. Check the contact.' : qualifying ? 'Required to qualify.' : 'Optional until qualification.') : ''}
+                    helperText={isMobileField(field) ? (mobile.kind === 'invalid' ? mobile.message : duplicateMobile ? (qualifying ? 'Enter a unique mobile number to qualify.' : 'Also listed on another lead. Check the contact.') : qualifying ? 'Required to qualify.' : 'Optional until qualification.') : ''}
                     inputProps={isMobileField(field) ? {
                       inputMode: 'tel', autoComplete: 'tel'
                     } : undefined}
@@ -262,9 +258,6 @@ function LeadForm() {
             ))}
           </Grid>
 
-          {qualifying && mobile.kind === 'valid' && (
-            <FormControlLabel sx={{ mt: 2 }} control={<Checkbox checked={contactConfirmed} onChange={e => setContactConfirmed(e.target.checked)} />} label="I have contacted this lead on this mobile number." />
-          )}
           <Box mt={3} display="flex" justifyContent={{ xs: 'stretch', sm: 'flex-end' }}>
             <Button
               type="submit"

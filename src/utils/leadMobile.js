@@ -34,7 +34,7 @@ export function leadRecordKey(row = {}) {
   return id || (parts.some(Boolean) ? 'legacy:' + JSON.stringify(parts) : '');
 }
 
-export function needsLeadContactConfirmation(row, previous) {
+export function needsLeadMobileValidation(row, previous) {
   if (!isQualifiedLead(row?.['Lead Status'])) return false;
   if (!previous || !isQualifiedLead(previous['Lead Status'])) return true;
   const before = inspectLeadMobile(previous['Mobile Number']);
@@ -42,15 +42,14 @@ export function needsLeadContactConfirmation(row, previous) {
   return before.kind !== after.kind || (after.kind === 'valid' ? before.number !== after.number : clean(previous['Mobile Number']) !== clean(row['Mobile Number']));
 }
 
-export function validateLeadMobile(row, previous = null, contactConfirmed = false) {
+export function validateLeadMobile(row, previous = null) {
   const mobile = inspectLeadMobile(row?.['Mobile Number']);
   const unchanged = !!previous && clean(row?.['Mobile Number']) === clean(previous['Mobile Number']);
-  const qualifying = needsLeadContactConfirmation(row, previous);
+  const qualifying = needsLeadMobileValidation(row, previous);
   if (qualifying && mobile.kind !== 'valid') {
     return { mobile, error: mobile.kind === 'pending' ? 'A mobile number is required to qualify this lead.' : mobile.message + ' A valid number is required to qualify.' };
   }
   if (mobile.kind === 'invalid' && !unchanged) return { mobile, error: mobile.message };
-  if (qualifying && contactConfirmed !== true) return { mobile, error: 'Confirm that you have contacted the lead on this mobile number.' };
   return { mobile, error: '', legacyPending: !!previous && isQualifiedLead(row?.['Lead Status']) && mobile.kind !== 'valid' };
 }
 
